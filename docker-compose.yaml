@@ -1,0 +1,36 @@
+services:
+  hermes:
+    image: nousresearch/hermes-agent:latest
+    container_name: hermes
+    restart: unless-stopped
+    command: gateway run
+
+    # Needed if you plan to use browser automation (Playwright/Chromium)
+    shm_size: 1g
+
+    ports:
+      - "8642:8642"           # OpenAI-compatible API / health endpoint
+      - "127.0.0.1:9119:9119" # Web dashboard, bound to localhost only (this PC)
+
+    volumes:
+      - ./hermes-data:/opt/data   # ALL persistent state lives here: config, .env, sessions, memories, skills
+
+    environment:
+      - HERMES_DASHBOARD=1
+      - HERMES_DASHBOARD_HOST=127.0.0.1   # loopback bind inside the container = no auth provider required
+      # If you later want to reach the dashboard from other devices, change the port
+      # mapping above to "9119:9119", remove HERMES_DASHBOARD_HOST, and set one of:
+      # - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin
+      # - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=change-me
+      # - HERMES_DASHBOARD_BASIC_AUTH_SECRET=some-long-random-string
+
+      # Uncomment to pass API keys via env instead of writing them into ~/.hermes/.env
+      # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      # - OPENAI_API_KEY=${OPENAI_API_KEY}
+      # - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
+
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+          cpus: "2.0"
