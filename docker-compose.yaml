@@ -17,12 +17,20 @@ services:
 
     environment:
       - HERMES_DASHBOARD=1
-      - HERMES_DASHBOARD_HOST=127.0.0.1   # loopback bind inside the container = no auth provider required
-      # If you later want to reach the dashboard from other devices, change the port
-      # mapping above to "9119:9119", remove HERMES_DASHBOARD_HOST, and set one of:
-      # - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=admin
-      # - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=change-me
-      # - HERMES_DASHBOARD_BASIC_AUTH_SECRET=some-long-random-string
+      # NOTE: with Docker's default bridge networking, host->container port
+      # mapping arrives at the container's eth0, never at its loopback. So
+      # binding the dashboard to 127.0.0.1 *inside* the container makes it
+      # unreachable from the host even though the port mapping below is
+      # loopback-only — you'd get "empty reply" from curl. Hermes also
+      # refuses to bind 0.0.0.0 without an auth provider (no unauthenticated
+      # public-dashboard option), so a password is mandatory here, not optional.
+      - HERMES_DASHBOARD_HOST=0.0.0.0
+      - HERMES_DASHBOARD_BASIC_AUTH_USERNAME=${HERMES_DASHBOARD_USER}
+      - HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=${HERMES_DASHBOARD_PASSWORD}
+      - HERMES_DASHBOARD_BASIC_AUTH_SECRET=${HERMES_DASHBOARD_SECRET}
+      # The "127.0.0.1:9119:9119" port mapping above is what actually keeps
+      # the dashboard off your LAN/internet — it's still this-machine-only.
+      # To reach it from other devices too, change the mapping to "9119:9119".
 
       # Uncomment to pass API keys via env instead of writing them into ~/.hermes/.env
       # - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
