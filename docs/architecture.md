@@ -35,6 +35,7 @@ those.
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, gates, evals | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors |
 | `servers/` | First-party MCP servers (`rules`, `memory`), each runnable as `python -m` | domain, integrations |
+| `voice/` | Client-side speech for `groot talk`: microphone, local Whisper, `say` | config, errors |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
 | `api/` | HTTP routes and bearer auth | core, bootstrap |
 | `cli.py` | The `groot` command | anything |

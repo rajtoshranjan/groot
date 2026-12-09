@@ -23,3 +23,7 @@ class AuthError(GrootError):
 
 class NotifyError(GrootError):
     """A notification could not be delivered."""
+
+
+class VoiceError(GrootError):
+    """Speech could not be recorded, recognised or spoken."""

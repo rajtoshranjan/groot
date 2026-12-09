@@ -64,6 +64,14 @@ class Settings(BaseSettings):
     alert_interval_minutes: int = 10  # 0 disables mail alerts
     retention_days: int = 30  # mail-derived rows are deleted after this
 
+    # Voice (Phase 3): `groot talk` hears you and answers aloud, all on this Mac.
+    # Whisper runs locally (Apple Silicon); replies use the built-in `say`.
+    voice_model: str = "mlx-community/whisper-large-v3-turbo"
+    voice_language: str = ""  # empty detects it; "en" or "hi" to fix it
+    voice_tts_voice: str = ""  # a `say -v` voice, e.g. "Lekha" for Hindi; empty: system voice
+    voice_max_seconds: float = 15.0
+    voice_silence_seconds: float = 1.2  # this much quiet after you speak ends the question
+
     # Where briefings and alerts go: one chat you own (docs/phase-4-always-on.md).
     notify_channel: Literal["none", "telegram", "discord"] = "none"
     telegram_bot_token: SecretStr = SecretStr("")
@@ -150,6 +158,11 @@ class Settings(BaseSettings):
     @property
     def mail_labels_path(self) -> Path:
         return self.data_dir / "mail-labels.jsonl"
+
+    @property
+    def models_dir(self) -> Path:
+        """Downloaded speech models, kept with the rest of your data."""
+        return self.data_dir / "models"
 
     @property
     def base_url(self) -> str:

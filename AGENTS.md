@@ -46,7 +46,8 @@ transcript inside their `LLMSession` and replay assistant turns unchanged.
 
 Clients and triggers enter through `EventHandler.handle(event)`: user messages
 and the scheduler's `TimerEvent`s alike. Clients (`cli.py`, `clients/`) hold no
-logic.
+logic. Voice (`voice/`) only turns speech into a question and an answer into
+speech, on the user's Mac; the question then travels like a typed one.
 
 ### Writes Are Proposals
 

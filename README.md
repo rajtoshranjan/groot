@@ -46,7 +46,7 @@ of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
 | 0 · Shadow week | [docs/phase-0-shadow-week.md](docs/phase-0-shadow-week.md) | nothing yet: a log and a decision |
 | 1 · Calendar | [docs/google-setup.md](docs/google-setup.md), [docs/phase-1-model-comparison.md](docs/phase-1-model-comparison.md) | `google-login`, `ask`, `bakeoff` |
 | 2 · Mail and rulebook | [docs/phase-2-mail.md](docs/phase-2-mail.md) | `rules-check`, `label-mail`, `eval-mail`, `stats` |
-| 3 · Voice | [docs/phase-3-voice.md](docs/phase-3-voice.md) | the voice hotkey |
+| 3 · Voice | [docs/phase-3-voice.md](docs/phase-3-voice.md) | `talk` (one hotkey, answers aloud) |
 | 4 · Always-on, briefings | [docs/phase-4-always-on.md](docs/phase-4-always-on.md) | Docker on the box, `run-job` |
 | 5 · Holds | [docs/phase-5-holds.md](docs/phase-5-holds.md) | `actions`, `confirm`, `reject` |
 
@@ -60,6 +60,7 @@ of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
 | `groot rules-check` | Validates your mail rulebook and lists its rules. |
 | `groot notify-test` | Sends a test message to your Telegram or Discord briefing chat. |
 | `groot ask "..."` | Asks a question. Any write it proposes is printed in full. |
+| `groot talk` | Listens, then answers aloud. Speech is recognised on this Mac. |
 | `groot only-here` | Flags the last answer as one your existing assistant couldn't have given. |
 | `groot actions` | Lists writes waiting for your confirmation. |
 | `groot confirm <id>` / `groot reject <id>` | Runs exactly the proposed write, or drops it. |
@@ -74,10 +75,11 @@ The scripts run this repo's own `.venv/bin/groot` (from `uv sync`), so nothing
 is installed globally. Keep the service running (`uv run groot serve`, plus
 `deploy/ocp/start.sh` if you use OCP).
 
-In Raycast, open **Settings → Extensions → Script Commands → Add Directories**
-and add `clients/raycast`. Assign hotkeys to **Ask Groot**, **Ask Groot
-(voice)** and **Groot: Only Here**; **Pending Actions** and **Confirm Action**
-are there for Phase 5.
+In Raycast, open **Settings → Extensions → + → Add Script Directory** and add
+`clients/raycast`. Assign hotkeys to **Ask Groot** (type) and **Talk to Groot**
+(speak; needs `uv sync --extra voice`, see
+[docs/phase-3-voice.md](docs/phase-3-voice.md)), and **Groot: Only Here**.
+**Pending Actions** and **Confirm Action** are there for Phase 5.
 
 ## Run it in the background
 

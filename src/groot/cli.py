@@ -99,15 +99,49 @@ def cmd_notify_test(settings: Settings, _: argparse.Namespace) -> None:
 
 
 def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
-    body = _request(settings, "POST", "/events", {"text": args.question, "client": args.client})
+    _ask(settings, args.question, client=args.client)
+
+
+def cmd_talk(settings: Settings, _: argparse.Namespace) -> None:
+    """One hotkey: hear the question, answer aloud. Recognition runs on this Mac."""
+    from groot.voice.recorder import record_question
+    from groot.voice.speaker import START_SOUND, STOP_SOUND, chime, speak
+    from groot.voice.transcriber import MlxWhisperTranscriber
+
+    _request(settings, "GET", "/health")  # fail before you speak, not after
+    chime(START_SOUND)
+    print("Listening...", flush=True)
+    audio, heard = record_question(
+        silence_seconds=settings.voice_silence_seconds, max_seconds=settings.voice_max_seconds
+    )
+    chime(STOP_SOUND)
+    transcriber = MlxWhisperTranscriber(
+        settings.voice_model, language=settings.voice_language, cache_dir=settings.models_dir
+    )
+    question = transcriber.transcribe(audio) if heard else ""
+    if not question:
+        speak("I didn't catch that.", voice=settings.voice_tts_voice)
+        raise GrootError("didn't hear a question")
+    print(f"You: {question}\n", flush=True)
+    answer, proposals = _ask(settings, question, client="voice")
+    spoken = answer
+    if proposals:
+        spoken += "\nI've proposed an action. Nothing runs until you confirm it."
+    speak(spoken, voice=settings.voice_tts_voice)
+
+
+def _ask(settings: Settings, text: str, *, client: str) -> tuple[str, list[dict[str, Any]]]:
+    body = _request(settings, "POST", "/events", {"text": text, "client": client})
     settings.last_request_path.write_text(body["request_id"])
-    print(body["answer"])
+    answer: str = body["answer"]
+    print(answer)
     proposals: list[dict[str, Any]] = body.get("proposals", [])
     for proposal in proposals:
         print()
         _print_proposal(proposal)
     if proposals:
         print("\nNothing has run. `groot confirm <id>` runs it, `groot reject <id>` drops it.")
+    return answer, proposals
 
 
 def cmd_only_here(settings: Settings, _: argparse.Namespace) -> None:
@@ -313,6 +347,7 @@ def _parser() -> argparse.ArgumentParser:
     ask = sub.add_parser("ask", help="ask a question")
     ask.add_argument("question")
     ask.add_argument("--client", default="cli", help="who is asking, for the request log")
+    sub.add_parser("talk", help="ask by voice and hear the answer (Apple Silicon Mac)")
     sub.add_parser("only-here", help="flag the last answer as one nothing else could give")
     sub.add_parser("actions", help="list writes waiting for your confirmation")
     confirm = sub.add_parser("confirm", help="show a pending write in full, then run it")
@@ -341,6 +376,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "rules-check": cmd_rules_check,
     "notify-test": cmd_notify_test,
     "ask": cmd_ask,
+    "talk": cmd_talk,
     "only-here": cmd_only_here,
     "actions": cmd_actions,
     "confirm": cmd_confirm,
