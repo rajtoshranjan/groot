@@ -15,7 +15,9 @@ if [[ ! -x "$REPO/.venv/bin/groot" ]]; then
 fi
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+# The seedling icon, rendered by make-icon.sh from the buddy's own drawing.
+cp "$HERE/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 # Apps opened at login get a bare PATH; OCP needs node and claude, so record
 # where they are now. Rebuild after moving them (a new nvm version, say).
 TOOL_PATH="/usr/bin:/bin:/usr/sbin:/sbin"

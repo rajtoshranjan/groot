@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/groot-icon.png" alt="Groot's seedling icon" width="160"></p>
+
 # Groot
 
 A personal assistant you reach with a hotkey. It answers questions about your

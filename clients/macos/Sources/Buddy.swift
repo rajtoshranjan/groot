@@ -18,43 +18,56 @@ final class BuddyModel: ObservableObject {
     @Published var level: Float = 0
 }
 
-/// Round body, two leaves on a short stem, two dot eyes.
+/// The buddy, animated: the seedling redrawn every frame.
 struct SeedlingView: View {
     @ObservedObject var model: BuddyModel
     static let size: CGFloat = 48
 
     var body: some View {
         TimelineView(.animation) { timeline in
-            let t = timeline.date.timeIntervalSinceReferenceDate
-            ZStack {
-                leaves(t)
-                    .offset(y: -15)
-                body(t)
-                    .offset(y: 5)
-            }
-            .scaleEffect(breathing(t))
-            .frame(width: Self.size, height: Self.size)
+            Seedling(
+                state: model.state, level: model.level, t: timeline.date.timeIntervalSinceReferenceDate)
         }
+    }
+}
+
+/// Groot's seedling at one moment: round body, two leaves on a short stem, two
+/// dot eyes. Also the app icon (`clients/macos/icon/`), drawn idle and still.
+struct Seedling: View {
+    let state: BuddyState
+    var level: Float = 0
+    /// Seconds, driving the animations; a fixed value gives one still frame.
+    let t: Double
+
+    var body: some View {
+        ZStack {
+            leaves(t)
+                .offset(y: -15)
+            body(t)
+                .offset(y: 5)
+        }
+        .scaleEffect(breathing(t))
+        .frame(width: SeedlingView.size, height: SeedlingView.size)
     }
 
     private var leafColor: Color {
-        model.state == .error ? Color(red: 0.75, green: 0.35, blue: 0.3) : Color(red: 0.36, green: 0.72, blue: 0.38)
+        state == .error ? Color(red: 0.75, green: 0.35, blue: 0.3) : Color(red: 0.36, green: 0.72, blue: 0.38)
     }
 
     private var bodyColor: Color {
-        model.state == .error ? Color(red: 0.85, green: 0.45, blue: 0.4) : Color(red: 0.55, green: 0.78, blue: 0.45)
+        state == .error ? Color(red: 0.85, green: 0.45, blue: 0.4) : Color(red: 0.55, green: 0.78, blue: 0.45)
     }
 
     private func breathing(_ t: Double) -> CGFloat {
-        switch model.state {
-        case .listening: 1 + CGFloat(model.level) * 0.15
+        switch state {
+        case .listening: 1 + CGFloat(level) * 0.15
         default: 1 + 0.03 * sin(2 * .pi * t / 3)
         }
     }
 
     /// The angle each leaf makes with the stem, by state.
     private func spread(_ t: Double) -> Double {
-        switch model.state {
+        switch state {
         case .idle: 35 + 5 * sin(t * 1.5)
         case .listening: 55
         case .thinking: 35
@@ -66,7 +79,7 @@ struct SeedlingView: View {
 
     private func leaves(_ t: Double) -> some View {
         let angle = spread(t)
-        let spin = model.state == .thinking ? (t * 180).truncatingRemainder(dividingBy: 360) : 0
+        let spin = state == .thinking ? (t * 180).truncatingRemainder(dividingBy: 360) : 0
         return ZStack {
             Capsule()
                 .fill(leafColor.opacity(0.9))
@@ -113,12 +126,12 @@ struct SeedlingView: View {
 
     @ViewBuilder
     private func mouth(_ t: Double) -> some View {
-        if model.state == .speaking {
+        if state == .speaking {
             Capsule()
                 .fill(Color.black.opacity(0.7))
                 .frame(width: 5, height: 1.5 + 3 * abs(sin(t * 11)))
         } else {
-            Smile(frown: model.state == .error)
+            Smile(frown: state == .error)
                 .stroke(Color.black.opacity(0.7), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
                 .frame(width: 6, height: 2.5)
         }

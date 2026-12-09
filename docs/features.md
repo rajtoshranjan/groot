@@ -72,6 +72,7 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **To-do list (⌥⇧T)** | A small panel with your open to-dos, overdue in red, each with a box to tick it off. Esc closes it. |
 | **Permissions** | The menu shows Accessibility (fill, window text) and Screen Recording (screenshot) as granted, or **Grant…**. Without them everything else still works. |
 | **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
+| **Icon** | The app icon is the buddy's own seedling, rendered by `clients/macos/make-icon.sh` into `clients/macos/AppIcon.icns`, plus `docs/assets/groot-icon.png` (1024 × 1024) and `docs/assets/groot-social.png` (1280 × 640, GitHub's social preview). |
 | **Fill self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks the fill rules above without any app. |
 | **Pending writes in the menu** | The menu bar shows how many writes are waiting. Each one is shown in full (tool, permission, every argument) with **Run**, **Reject** or **Later**. |
 | **"Only Groot could answer that"** | A menu item that flags the last answer as one your other assistants couldn't have given (counted in `groot stats`). |
