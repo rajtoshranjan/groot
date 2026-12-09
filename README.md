@@ -82,16 +82,17 @@ open clients/macos/build/Groot.app
 - **Hold ⌥/** (Option and the slash key), speak, let go: the answer is spoken. Speech is recognized
   by Apple, on this Mac. If another app owns ⌥/ it uses ⌃⌥/.
 - **⌥⇧Space** opens a box for a typed question; the answer shows in a window.
-- The menu bar icon lists writes waiting for you (holds, reminders, memory),
-  each shown in full with **Run** and **Reject**, plus **Open at Login**.
+- The menu bar icon lists writes waiting for you (holds, memory), each shown
+  in full with **Run** and **Reject**, plus **Open at Login**.
 
 Keep the service running (`uv run groot serve`, plus `deploy/ocp/start.sh` if
 you use OCP). Details: [docs/phase-3-voice.md](docs/phase-3-voice.md).
 
 ## Reminders
 
-"Remind me to call the bank tomorrow at 5" proposes a reminder you confirm
-(`groot confirm <id>` or the helper's menu). When it is due, it arrives on the
+"Remind me to call the bank tomorrow at 5" sets it straight away: reminders are
+Groot's own list, so they need no confirmation ("cancel that reminder" undoes
+one). Holds and memory still wait for your OK. When it is due, it arrives on the
 channel in `GROOT_NOTIFY_CHANNEL`: `macos` for a banner on this Mac, or
 Telegram or Discord. Reminders need `GROOT_SCHEDULER_ENABLED=true`.
 

@@ -1,7 +1,7 @@
 """The reminders server: "remind me to send the budget on Friday at 5".
 
-Creating and cancelling are writes (the registry marks them reversible_write),
-so the user confirms each one. `due_reminders` and `mark_delivered` are
+Creating and cancelling change only Groot's own list, so the registry marks them
+private_write and they run without a confirmation step. `due_reminders` and `mark_delivered` are
 internal: Groot's reminders job calls them, the model never sees them.
 """
 

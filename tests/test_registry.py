@@ -28,9 +28,9 @@ def test_shipped_registry_loads() -> None:
     # Memory is a write, and never allowed after reading mail or calendar.
     assert memory.permission is PermissionLevel.REVERSIBLE_WRITE
     assert memory.clean_run_only
-    # Creating and cancelling reminders are proposals; delivery is Groot's own job.
-    assert reminders.permission_for("create_reminder") is PermissionLevel.REVERSIBLE_WRITE
-    assert reminders.permission_for("cancel_reminder") is PermissionLevel.REVERSIBLE_WRITE
+    # Reminders are Groot's own list: no confirmation; delivery is Groot's own job.
+    assert reminders.permission_for("create_reminder") is PermissionLevel.PRIVATE_WRITE
+    assert reminders.permission_for("cancel_reminder") is PermissionLevel.PRIVATE_WRITE
     assert set(reminders.internal_tools) == {"due_reminders", "mark_delivered"}
 
 

@@ -20,7 +20,7 @@ edit to the loop. First-party servers live in `servers/<name>/`.
 
 ### Permission Levels Belong To The Registry
 
-A tool's level (`read`, `reversible_write`, `irreversible_write`, `physical`)
+A tool's level (`read`, `private_write`, `reversible_write`, `irreversible_write`, `physical`)
 is set in `config/servers.toml`, never by the server or its annotations. The
 loop enforces it through `domain/permissions.py`. Never add a path that runs a
 tool without that check.
@@ -51,7 +51,10 @@ speech, on the user's Mac; the question then travels like a typed one.
 
 ### Writes Are Proposals
 
-A tool above `read` never runs inside the loop. It becomes a `PendingAction`,
+A tool above `private_write` never runs inside the loop. `private_write` is
+only for changes to Groot's own local data that nobody else sees and one call
+undoes (reminders); anything that reaches another system, other people or
+`profile.md` is at least `reversible_write`. Such a tool becomes a `PendingAction`,
 shown in full, and runs only through `core/actions.py` after the user confirms
 it, exactly as stored.
 

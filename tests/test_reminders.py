@@ -4,6 +4,8 @@ from typing import Any
 
 import pytest
 
+from groot.agent.loop import AgentLoop
+from groot.config import Settings
 from groot.core.jobs.reminders import ReminderJob
 from groot.domain.permissions import PermissionLevel
 from groot.errors import NotifyError, ToolError
@@ -11,8 +13,10 @@ from groot.notify.base import NullNotifier
 from groot.notify.macos import MacNotifier
 from groot.servers.reminders.server import build_server
 from groot.servers.reminders.store import ReminderStore
+from groot.storage.actions import ActionStore
+from groot.storage.database import connect
 from groot.tools.hub import ToolHub
-from tests.conftest import IST, shipped_spec
+from tests.conftest import IST, ScriptedProvider, shipped_spec, text_turn, tool_turn
 from tests.test_jobs import RecordingNotifier
 
 pytestmark = pytest.mark.anyio
@@ -28,7 +32,7 @@ def local(moment: datetime) -> str:
     return moment.astimezone(IST).replace(tzinfo=None).isoformat(timespec="minutes")
 
 
-async def test_model_sees_only_create_list_cancel_and_writes_need_confirmation() -> None:
+async def test_model_sees_only_create_list_cancel_which_run_without_asking() -> None:
     async with hub_over(ReminderStore(None)) as hub:
         offered = {spec.name for spec in hub.specs()}
         assert offered == {
@@ -39,8 +43,27 @@ async def test_model_sees_only_create_list_cancel_and_writes_need_confirmation()
         assert hub.get("reminders__due_reminders") is None
         create = hub.get("reminders__create_reminder")
         cancel = hub.get("reminders__cancel_reminder")
-        assert create is not None and create.permission is PermissionLevel.REVERSIBLE_WRITE
-        assert cancel is not None and cancel.permission is PermissionLevel.REVERSIBLE_WRITE
+        assert create is not None and create.permission is PermissionLevel.PRIVATE_WRITE
+        assert cancel is not None and cancel.permission is PermissionLevel.PRIVATE_WRITE
+
+
+async def test_a_reminder_the_model_sets_runs_without_a_proposal(settings: Settings) -> None:
+    store = ReminderStore(None)
+    at = local(datetime.now(IST) + timedelta(hours=2))
+    provider = ScriptedProvider(
+        settings,
+        [
+            tool_turn(("reminders__create_reminder", {"text": "stretch", "at": at})),
+            text_turn("Done: I'll remind you to stretch."),
+        ],
+    )
+    async with hub_over(store) as hub:
+        loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=3)
+        result = await loop.run(
+            "remind me to stretch in 2 hours", now=datetime.now(IST), profile="", request_id="r1"
+        )
+    assert result.proposals == []
+    assert [r.text for r in store.upcoming()] == ["stretch"]
 
 
 async def test_create_list_cancel() -> None:

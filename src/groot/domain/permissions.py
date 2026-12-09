@@ -10,6 +10,10 @@ from enum import StrEnum
 
 class PermissionLevel(StrEnum):
     READ = "read"
+    # Changes only Groot's own data on this machine: nobody else sees it, it
+    # reaches no outside system, and one call undoes it (a reminder). Runs
+    # without asking, like a read.
+    PRIVATE_WRITE = "private_write"
     REVERSIBLE_WRITE = "reversible_write"
     IRREVERSIBLE_WRITE = "irreversible_write"
     PHYSICAL = "physical"
@@ -36,7 +40,8 @@ def decide(level: PermissionLevel, run: RunState, *, clean_run_only: bool = Fals
     """
     if run.read_untrusted and (clean_run_only or level is PermissionLevel.PHYSICAL):
         return Decision.DENY
-    if level is PermissionLevel.READ:
+    if level in (PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE):
         return Decision.ALLOW
-    # Every write and every physical action needs the user's confirmation.
+    # Writes others can see or that change what Groot knows, and every
+    # physical action, need the user's confirmation.
     return Decision.CONFIRM
