@@ -1,6 +1,6 @@
 // Groot's hold-to-talk helper: a menu bar app with no window.
 //
-// Hold ⌥Space, speak, let go. Apple's on-device recognizer turns the speech
+// Hold ⌥/, speak, let go. Apple's on-device recognizer turns the speech
 // into text on this Mac, then the question goes to Groot exactly like a typed
 // one (`groot ask --client voice --speak`), and the answer is spoken with `say`.
 // ⌥⇧Space opens a box for a typed question. The menu lists writes waiting for
@@ -230,7 +230,7 @@ final class Hotkeys {
     private var refs: [EventHotKeyRef] = []
     private let onPress: (Key) -> Void
     private let onRelease: (Key) -> Void
-    private(set) var talkLabel = "⌥Space"
+    private(set) var talkLabel = "⌥/"
 
     init(onPress: @escaping (Key) -> Void, onRelease: @escaping (Key) -> Void) {
         self.onPress = onPress
@@ -257,19 +257,21 @@ final class Hotkeys {
                 return noErr
             }, events.count, &events, Unmanaged.passUnretained(self).toOpaque(), nil)
 
-        // ⌥Space, or ⌃⌥Space if another app already owns it.
-        if !register(.talk, modifiers: optionKey) {
-            talkLabel = "⌃⌥Space"
-            if !register(.talk, modifiers: optionKey | controlKey) { talkLabel = "unavailable" }
+        // ⌥/, or ⌃⌥/ if another app already owns it.
+        if !register(.talk, keyCode: kVK_ANSI_Slash, modifiers: optionKey) {
+            talkLabel = "⌃⌥/"
+            if !register(.talk, keyCode: kVK_ANSI_Slash, modifiers: optionKey | controlKey) {
+                talkLabel = "unavailable"
+            }
         }
-        _ = register(.type, modifiers: optionKey | shiftKey)
+        _ = register(.type, keyCode: kVK_Space, modifiers: optionKey | shiftKey)
     }
 
-    private func register(_ key: Key, modifiers: Int) -> Bool {
+    private func register(_ key: Key, keyCode: Int, modifiers: Int) -> Bool {
         var ref: EventHotKeyRef?
         let id = EventHotKeyID(signature: OSType(0x4752_4F54), id: key.rawValue)  // "GROT"
         let status = RegisterEventHotKey(
-            UInt32(kVK_Space), UInt32(modifiers), id, GetApplicationEventTarget(), 0, &ref)
+            UInt32(keyCode), UInt32(modifiers), id, GetApplicationEventTarget(), 0, &ref)
         guard status == noErr, let ref else { return false }
         refs.append(ref)
         return true
@@ -433,7 +435,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let hint = NSMenuItem(title: "Hold \(hotkeys?.talkLabel ?? "⌥Space") to talk, ⌥⇧Space to type", action: nil, keyEquivalent: "")
+        let hint = NSMenuItem(title: "Hold \(hotkeys?.talkLabel ?? "⌥/") to talk, ⌥⇧Space to type", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
         menu.addItem(.separator())

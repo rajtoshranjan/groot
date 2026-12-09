@@ -46,7 +46,7 @@ of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
 | 0 · Shadow week | [docs/phase-0-shadow-week.md](docs/phase-0-shadow-week.md) | nothing yet: a log and a decision |
 | 1 · Calendar | [docs/google-setup.md](docs/google-setup.md), [docs/phase-1-model-comparison.md](docs/phase-1-model-comparison.md) | `google-login`, `ask`, `bakeoff` |
 | 2 · Mail and rulebook | [docs/phase-2-mail.md](docs/phase-2-mail.md) | `rules-check`, `label-mail`, `eval-mail`, `stats` |
-| 3 · Voice | [docs/phase-3-voice.md](docs/phase-3-voice.md) the helper: hold ⌥Space, speak, let go |
+| 3 · Voice | [docs/phase-3-voice.md](docs/phase-3-voice.md) | the helper: hold ⌥/, speak, let go |
 | 4 · Always-on, briefings | [docs/phase-4-always-on.md](docs/phase-4-always-on.md) | Docker on the box, `run-job` |
 | 5 · Holds | [docs/phase-5-holds.md](docs/phase-5-holds.md) | `actions`, `confirm`, `reject` |
 
@@ -79,8 +79,8 @@ clients/macos/build.sh
 open clients/macos/build/Groot.app
 ```
 
-- **Hold ⌥Space**, speak, let go: the answer is spoken. Speech is recognized
-  by Apple, on this Mac. If another app owns ⌥Space it uses ⌃⌥Space.
+- **Hold ⌥/** (Option and the slash key), speak, let go: the answer is spoken. Speech is recognized
+  by Apple, on this Mac. If another app owns ⌥/ it uses ⌃⌥/.
 - **⌥⇧Space** opens a box for a typed question; the answer shows in a window.
 - The menu bar icon lists writes waiting for you (holds, reminders, memory),
   each shown in full with **Run** and **Reject**, plus **Open at Login**.
