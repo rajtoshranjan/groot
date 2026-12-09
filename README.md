@@ -70,9 +70,9 @@ of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
 
 ## Hotkeys (Raycast)
 
-```sh
-uv tool install --editable .   # puts `groot` in ~/.local/bin
-```
+The scripts run this repo's own `.venv/bin/groot` (from `uv sync`), so nothing
+is installed globally. Keep the service running (`uv run groot serve`, plus
+`deploy/ocp/start.sh` if you use OCP).
 
 In Raycast, open **Settings → Extensions → Script Commands → Add Directories**
 and add `clients/raycast`. Assign hotkeys to **Ask Groot**, **Ask Groot

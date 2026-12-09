@@ -10,7 +10,7 @@
     <string>io.groot.agent</string>
     <key>ProgramArguments</key>
     <array>
-        <string>__HOME__/.local/bin/groot</string>
+        <string>__REPO__/.venv/bin/groot</string>
         <string>serve</string>
     </array>
     <key>WorkingDirectory</key>

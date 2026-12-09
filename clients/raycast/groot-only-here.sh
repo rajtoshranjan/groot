@@ -10,4 +10,6 @@
 # @raycast.packageName Groot
 
 # Flags the last answer as one your existing assistant couldn't have given.
-exec "$HOME/.local/bin/groot" only-here
+# This repo's own groot: nothing is installed outside the folder.
+GROOT="$(cd "$(dirname "$0")/../.." && pwd)/.venv/bin/groot"
+exec "$GROOT" only-here
