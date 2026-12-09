@@ -14,6 +14,7 @@ from groot.core.jobs.base import Job
 from groot.core.jobs.briefing import BriefingJob
 from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
+from groot.core.jobs.reminders import ReminderJob
 from groot.llm.registry import build_provider
 from groot.notify.registry import build_notifier
 from groot.storage.actions import ActionStore
@@ -55,6 +56,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     profile_path=settings.profile_path,
                 ),
                 "mail_alerts": MailAlertJob(hub=hub, notifier=notifier, log=proactive),
+                "reminders": ReminderJob(hub=hub, notifier=notifier),
                 "purge": PurgeJob(
                     log=proactive,
                     actions=action_store,

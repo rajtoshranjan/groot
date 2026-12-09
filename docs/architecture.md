@@ -6,18 +6,19 @@ neutral interface, and tools, through MCP. Everything else plugs into one of
 those.
 
 ```
- Raycast / CLI / phone ──HTTP + bearer──▶ api/app.py ──▶ core/handler.py  handle(event)
+ helper / CLI / phone ─HTTP + bearer──▶ api/app.py ──▶ core/handler.py  handle(event)
  core/scheduler.py ───────TimerEvent────────────────────▶      │      │
-                                                               │      └─▶ core/jobs/  briefing, alerts, purge
+                                                               │      └─▶ core/jobs/  briefing, alerts, reminders, purge
                                                                ▼                  │         │
-                                                        agent/loop.py             │         └─▶ notify/ (Telegram, Discord)
+                                                        agent/loop.py             │         └─▶ notify/ (macOS, Telegram, Discord)
                                                          │        │               │
                                      llm/base.py ◀───────┘        └──▶ tools/hub.py ◀┘
                                       │      │                          │ MCP (stdio)
                          llm/anthropic.py  llm/openai.py                ├──▶ servers/rules/   ← your rulebook
                                                                         │       │
                                                                         │       ▼  integrations/google/ ──MCP──▶ Google Calendar, Gmail
-                                                                        └──▶ servers/memory/  → profile.md
+                                                                        ├──▶ servers/memory/  → profile.md
+                                                                        └──▶ servers/reminders/ → reminders.db
 ```
 
 ## Packages and what they own
@@ -27,15 +28,15 @@ those.
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene | config, errors |
 | `llm/` | The neutral model interface, the Anthropic, OpenAI and OpenAI-compatible (OCP) adapters, the registry | config, errors, domain |
-| `notify/` | The one outbound path (Telegram or Discord, one fixed chat), used only by jobs | config, errors, domain |
+| `notify/` | The one outbound path (a macOS banner, or one fixed Telegram or Discord chat), used only by jobs | config, errors, domain |
 | `tools/` | The server registry (`servers.toml`) and the MCP hub | domain, llm |
 | `storage/` | SQLite schema and repositories: request log, pending actions, alerts, briefings | domain, llm |
 | `memory/` | Reading `profile.md` | config |
 | `agent/` | The loop, prompts, mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, gates, evals | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors |
-| `servers/` | First-party MCP servers (`rules`, `memory`), each runnable as `python -m` | domain, integrations |
-| `voice/` | Client-side speech for `groot talk`: microphone, local Whisper, `say` | config, errors |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`), each runnable as `python -m` | domain, integrations |
+| `voice/` | Speaking answers aloud with `say` for `groot ask --speak`; recognition lives in the helper | config, errors |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
 | `api/` | HTTP routes and bearer auth | core, bootstrap |
 | `cli.py` | The `groot` command | anything |

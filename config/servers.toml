@@ -26,3 +26,9 @@ tool_permissions = { create_hold = "reversible_write", remove_hold = "reversible
 module = "groot.servers.memory"
 permission = "reversible_write"
 clean_run_only = true
+
+[servers.reminders]
+module = "groot.servers.reminders"
+permission = "read"
+tool_permissions = { create_reminder = "reversible_write", cancel_reminder = "reversible_write", mark_delivered = "reversible_write" }
+internal_tools = ["due_reminders", "mark_delivered"]

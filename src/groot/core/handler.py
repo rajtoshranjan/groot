@@ -80,7 +80,8 @@ class EventHandler:
         except GrootError:
             self._record(trace, result.usage, result.tools_called, "error")
             raise
-        self._record(trace, result.usage, result.tools_called, "ok")
+        if not result.quiet:
+            self._record(trace, result.usage, result.tools_called, "ok")
         return EventResult(request_id=trace.id, answer=result.summary, outcome="ok")
 
     def _record(self, trace: _Trace, usage: Usage, tools_called: list[str], outcome: str) -> None:

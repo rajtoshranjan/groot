@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 # Wake at least this often, so clock changes and sleep are noticed.
 MAX_NAP = timedelta(minutes=1)
 PURGE_AT = time(3, 0)
+REMINDER_CHECK = timedelta(minutes=1)
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,9 @@ def schedules_from(settings: Settings) -> list[Schedule]:
         schedules.append(
             Schedule("mail_alerts", every=timedelta(minutes=settings.alert_interval_minutes))
         )
+    if settings.notify_channel != "none":
+        # Reminders need somewhere to arrive.
+        schedules.append(Schedule("reminders", every=REMINDER_CHECK))
     return schedules
 
 

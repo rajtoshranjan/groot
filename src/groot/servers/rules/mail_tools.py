@@ -16,7 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.domain.mail import MailSource, TriagedMail, Verdict
 from groot.servers.rules.rulebook.mail import load_mail_rulebook
-from groot.servers.rules.timeutil import parse_local
+from groot.servers.timeutil import parse_local
 
 MAX_LOOKBACK = timedelta(days=14)
 MAX_MESSAGES = 50

@@ -34,7 +34,7 @@ executed: {"created": {...}}
 - Proposals expire after `GROOT_ACTION_TTL_MINUTES` (30).
 - Holds are titled `Hold: ...`, last at most 12 hours, can't start in the past, and carry a marker. `remove_hold` refuses any event without that marker, so it can only delete Groot's own holds.
 - A run that read mail may still propose a hold (mail is often why you want one), but never runs it unconfirmed.
-- `groot actions` lists everything pending; the Raycast **Pending Actions** and **Confirm Action** scripts do the same.
+- `groot actions` lists everything pending; the helper's menu bar menu shows each one in full, with Run and Reject.
 
 ## Memory proposals
 

@@ -109,7 +109,7 @@ def test_events_require_the_token(client: TestClient, header: str | None) -> Non
 
 def test_event_is_answered_logged_and_flaggable(client: TestClient, settings: Settings) -> None:
     response = client.post(
-        "/events", json={"text": "ping?", "client": "raycast"}, headers=auth(settings)
+        "/events", json={"text": "ping?", "client": "helper"}, headers=auth(settings)
     )
     assert response.status_code == 200
     body = response.json()
@@ -121,7 +121,7 @@ def test_event_is_answered_logged_and_flaggable(client: TestClient, settings: Se
     assert missing.status_code == 404
 
     row = connect(settings.db_path).execute("SELECT * FROM request_log").fetchone()
-    assert row["client"] == "raycast"
+    assert row["client"] == "helper"
     assert row["tools_called"] == '["clock__ping"]'
     assert row["input_tokens"] == 30
     assert row["only_here"] == 1

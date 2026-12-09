@@ -13,7 +13,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.domain.calendar import HoldCalendar
 from groot.domain.text import strip_links, truncate
-from groot.servers.rules.timeutil import window
+from groot.servers.timeutil import window
 
 MAX_HOLD = timedelta(hours=12)
 MAX_LIST = timedelta(days=62)

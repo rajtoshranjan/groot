@@ -81,7 +81,7 @@ fix the cause. Remove unused code instead of commenting it out.
 
 - `src/groot/` — the package. Layers and dependency rules: `docs/architecture.md`.
 - `config/` — the server registry, the example rulebook and the offline fixtures.
-- `clients/` — thin hotkey clients (Raycast scripts).
+- `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
 - `deploy/` — the launchd user service (laptop) and Docker compose (always-on box).
 - `docs/` — architecture, Google setup and one guide per phase.
 - `tests/` — pytest, async tests via the anyio plugin.

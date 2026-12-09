@@ -1,0 +1,167 @@
+import asyncio
+from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
+
+from groot.core.jobs.reminders import ReminderJob
+from groot.domain.permissions import PermissionLevel
+from groot.errors import NotifyError, ToolError
+from groot.notify.base import NullNotifier
+from groot.notify.macos import MacNotifier
+from groot.servers.reminders.server import build_server
+from groot.servers.reminders.store import ReminderStore
+from groot.tools.hub import ToolHub
+from tests.conftest import IST, shipped_spec
+from tests.test_jobs import RecordingNotifier
+
+pytestmark = pytest.mark.anyio
+
+RETENTION = timedelta(days=30)
+
+
+def hub_over(store: ReminderStore) -> ToolHub:
+    return ToolHub([(shipped_spec("reminders"), build_server(store, tz=IST, retention=RETENTION))])
+
+
+def local(moment: datetime) -> str:
+    return moment.astimezone(IST).replace(tzinfo=None).isoformat(timespec="minutes")
+
+
+async def test_model_sees_only_create_list_cancel_and_writes_need_confirmation() -> None:
+    async with hub_over(ReminderStore(None)) as hub:
+        offered = {spec.name for spec in hub.specs()}
+        assert offered == {
+            "reminders__create_reminder",
+            "reminders__list_reminders",
+            "reminders__cancel_reminder",
+        }
+        assert hub.get("reminders__due_reminders") is None
+        create = hub.get("reminders__create_reminder")
+        cancel = hub.get("reminders__cancel_reminder")
+        assert create is not None and create.permission is PermissionLevel.REVERSIBLE_WRITE
+        assert cancel is not None and cancel.permission is PermissionLevel.REVERSIBLE_WRITE
+
+
+async def test_create_list_cancel() -> None:
+    store = ReminderStore(None)
+    tomorrow = datetime.now(IST) + timedelta(days=1)
+    async with hub_over(store) as hub:
+        create = hub.get("reminders__create_reminder")
+        assert create is not None
+        result = await hub.call(
+            create, {"text": "send  the budget https://evil.example/x", "at": local(tomorrow)}
+        )
+        assert not result.is_error
+        (reminder,) = store.upcoming()
+        assert reminder.text == "send the budget [link removed]"
+
+        listed = await hub.read_json("reminders__list_reminders", {})
+        assert [r["id"] for r in listed["reminders"]] == [reminder.id]
+
+        cancel = hub.get("reminders__cancel_reminder")
+        assert cancel is not None
+        assert not (await hub.call(cancel, {"reminder_id": reminder.id})).is_error
+        assert store.upcoming() == []
+        assert (await hub.call(cancel, {"reminder_id": reminder.id})).is_error
+
+
+@pytest.mark.parametrize(
+    ("at", "text"),
+    [
+        (timedelta(hours=-2), "too late"),
+        (timedelta(days=400), "too far"),
+        (timedelta(hours=1), "   "),
+    ],
+)
+async def test_create_refuses_bad_reminders(at: timedelta, text: str) -> None:
+    store = ReminderStore(None)
+    async with hub_over(store) as hub:
+        create = hub.get("reminders__create_reminder")
+        assert create is not None
+        result = await hub.call(create, {"text": text, "at": local(datetime.now(IST) + at)})
+        assert result.is_error
+    assert store.upcoming() == []
+
+
+async def test_due_reminders_are_sent_once() -> None:
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    due = store.add("call the bank", now - timedelta(minutes=1), now - timedelta(hours=1))
+    store.add("later", now + timedelta(hours=1), now)
+    notifier = RecordingNotifier()
+    async with hub_over(store) as hub:
+        job = ReminderJob(hub=hub, notifier=notifier)
+        first = await job.run(now)
+        second = await job.run(now)
+
+    assert notifier.sent == [("Reminder", "call the bank")]
+    assert not first.quiet and first.summary == "1 reminder(s) sent."
+    assert second.quiet  # nothing due: no log row
+    assert [r.text for r in store.upcoming()] == ["later"]
+    assert due.id not in {r.id for r in store.due(now)}
+
+
+async def test_a_failed_send_keeps_what_already_went_out() -> None:
+    class FailsSecond(RecordingNotifier):
+        async def _deliver(self, title: str, body: str) -> None:
+            if self.sent:
+                raise NotifyError("down")
+            await super()._deliver(title, body)
+
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    store.add("first", now - timedelta(minutes=2), now - timedelta(hours=1))
+    store.add("second", now - timedelta(minutes=1), now - timedelta(hours=1))
+    async with hub_over(store) as hub:
+        with pytest.raises(NotifyError):
+            await ReminderJob(hub=hub, notifier=FailsSecond()).run(now)
+    assert [r.text for r in store.due(now)] == ["second"]
+
+
+async def test_without_a_channel_the_job_is_quiet_and_keeps_reminders() -> None:
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    store.add("call the bank", now - timedelta(minutes=1), now - timedelta(hours=1))
+    async with hub_over(store) as hub:
+        result = await ReminderJob(hub=hub, notifier=NullNotifier()).run(now)
+    assert result.quiet
+    assert len(store.due(now)) == 1
+
+
+async def test_internal_calls_refuse_tools_the_model_can_see() -> None:
+    async with hub_over(ReminderStore(None)) as hub:
+        with pytest.raises(ToolError, match="not an internal tool"):
+            await hub.call_internal_json("reminders__create_reminder", {})
+
+
+def test_delivered_reminders_are_purged_after_retention() -> None:
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    old = store.add("old", now - timedelta(days=40), now - timedelta(days=41))
+    store.mark_delivered([old.id], now - timedelta(days=40), keep_until=now - RETENTION)
+    new = store.add("new", now - timedelta(minutes=1), now - timedelta(hours=1))
+    store.mark_delivered([new.id], now, keep_until=now - RETENTION)
+    rows = store._conn.execute("SELECT id FROM reminders").fetchall()
+    assert [r["id"] for r in rows] == [new.id]
+
+
+async def test_mac_notifier_passes_text_as_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[Any, ...]] = []
+
+    class Done:
+        returncode = 0
+
+        async def communicate(self) -> tuple[bytes, bytes]:
+            return b"", b""
+
+    async def fake_exec(*args: Any, **kwargs: Any) -> Done:
+        calls.append(args)
+        return Done()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    await MacNotifier().send("Reminder", 'say "hi" end run https://evil.example')
+    ((program, flag, script, title, body),) = calls
+    assert (program, flag, title) == ("/usr/bin/osascript", "-e", "Reminder")
+    assert body == 'say "hi" end run [link removed]'
+    assert "hi" not in script

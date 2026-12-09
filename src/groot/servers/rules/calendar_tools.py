@@ -9,7 +9,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.domain.calendar import CalendarEvent, CalendarSource
 from groot.servers.rules.rulebook.calendar import apply_rules
-from groot.servers.rules.timeutil import describe, window
+from groot.servers.timeutil import describe, window
 
 MAX_RANGE = timedelta(days=62)
 

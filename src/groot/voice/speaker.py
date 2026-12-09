@@ -1,13 +1,10 @@
-"""Speaking answers with macOS's built-in `say`, and the start/stop chimes."""
+"""Speaking answers with macOS's built-in `say`."""
 
 import re
 import shutil
 import subprocess
 
 from groot.errors import VoiceError
-
-START_SOUND = "/System/Library/Sounds/Tink.aiff"
-STOP_SOUND = "/System/Library/Sounds/Pop.aiff"
 
 _MARKUP = re.compile(r"[*_`#>]+")
 _BULLET = re.compile(r"^\s*(?:[-•]|\d+[.)])\s+", re.MULTILINE)
@@ -33,9 +30,3 @@ def speak(text: str, *, voice: str = "") -> None:
     result = subprocess.run(args, input=speakable(text), text=True, check=False)
     if result.returncode != 0:
         raise VoiceError(f"`say` failed; is the voice {voice!r} installed?")
-
-
-def chime(sound: str) -> None:
-    """A short system sound, so you know when Groot is listening. Best effort."""
-    if shutil.which("afplay"):
-        subprocess.run(["afplay", sound], check=False)

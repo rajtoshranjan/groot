@@ -96,7 +96,7 @@ run missed while the box was down fires once when it comes back.
 
 **Laptop.** In the laptop's `.env` set
 `GROOT_SERVICE_URL=https://<box>.<tailnet>.ts.net` and copy the box's
-`api-token` into `~/.groot/api-token`. The Raycast hotkeys now ask the box. You
+`api-token` into `~/.groot/api-token`. The helper's hotkeys now ask the box. You
 can stop the laptop's launchd service.
 
 **iPhone (Shortcuts).** New shortcut:

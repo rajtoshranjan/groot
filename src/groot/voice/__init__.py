@@ -1,5 +1,5 @@
-"""Voice for the `groot talk` client: hear a question, speak the answer.
+"""Speaking answers aloud, for `groot ask --speak`.
 
-Client-side input and output only. The question goes to the service like any
-typed one, so the loop, rules and permissions are the same.
+Hearing you happens in the macOS helper (clients/macos), with Apple's on-device
+recognition. The question then goes to the service like any typed one.
 """

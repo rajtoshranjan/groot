@@ -46,7 +46,7 @@ of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
 | 0 · Shadow week | [docs/phase-0-shadow-week.md](docs/phase-0-shadow-week.md) | nothing yet: a log and a decision |
 | 1 · Calendar | [docs/google-setup.md](docs/google-setup.md), [docs/phase-1-model-comparison.md](docs/phase-1-model-comparison.md) | `google-login`, `ask`, `bakeoff` |
 | 2 · Mail and rulebook | [docs/phase-2-mail.md](docs/phase-2-mail.md) | `rules-check`, `label-mail`, `eval-mail`, `stats` |
-| 3 · Voice | [docs/phase-3-voice.md](docs/phase-3-voice.md) | `talk` (one hotkey, answers aloud) |
+| 3 · Voice | [docs/phase-3-voice.md](docs/phase-3-voice.md) the helper: hold ⌥Space, speak, let go |
 | 4 · Always-on, briefings | [docs/phase-4-always-on.md](docs/phase-4-always-on.md) | Docker on the box, `run-job` |
 | 5 · Holds | [docs/phase-5-holds.md](docs/phase-5-holds.md) | `actions`, `confirm`, `reject` |
 
@@ -59,27 +59,41 @@ of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
 | `groot google-login` | Signs in to the assistant's Google account with the scopes your settings need. |
 | `groot rules-check` | Validates your mail rulebook and lists its rules. |
 | `groot notify-test` | Sends a test message to your Telegram or Discord briefing chat. |
-| `groot ask "..."` | Asks a question. Any write it proposes is printed in full. |
-| `groot talk` | Listens, then answers aloud. Speech is recognised on this Mac. |
+| `groot ask "..."` | Asks a question. Any write it proposes is printed in full. `--speak` also says the answer. |
 | `groot only-here` | Flags the last answer as one your existing assistant couldn't have given. |
 | `groot actions` | Lists writes waiting for your confirmation. |
 | `groot confirm <id>` / `groot reject <id>` | Runs exactly the proposed write, or drops it. |
-| `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts` or `purge` now. |
+| `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
 | `groot stats` | Weekly uses, voice uses, "only here" flags, the Gate 2 verdict and the briefing streak. |
 | `groot label-mail` / `groot eval-mail` | Label real mail, then score Groot's triage against you (target 27 of 30). |
 | `groot bakeoff <questions.txt>` | Asks the same questions of several models, for grading. |
 
-## Hotkeys (Raycast)
+## Hotkeys and voice (the macOS helper)
 
-The scripts run this repo's own `.venv/bin/groot` (from `uv sync`), so nothing
-is installed globally. Keep the service running (`uv run groot serve`, plus
-`deploy/ocp/start.sh` if you use OCP).
+A small menu bar app in `clients/macos` (macOS 26, Apple silicon). Build it
+once; it stays in this folder:
 
-In Raycast, open **Settings → Extensions → + → Add Script Directory** and add
-`clients/raycast`. Assign hotkeys to **Ask Groot** (type) and **Talk to Groot**
-(speak; needs `uv sync --extra voice`, see
-[docs/phase-3-voice.md](docs/phase-3-voice.md)), and **Groot: Only Here**.
-**Pending Actions** and **Confirm Action** are there for Phase 5.
+```sh
+xcode-select --install          # if `swiftc` is missing
+clients/macos/build.sh
+open clients/macos/build/Groot.app
+```
+
+- **Hold ⌥Space**, speak, let go: the answer is spoken. Speech is recognized
+  by Apple, on this Mac. If another app owns ⌥Space it uses ⌃⌥Space.
+- **⌥⇧Space** opens a box for a typed question; the answer shows in a window.
+- The menu bar icon lists writes waiting for you (holds, reminders, memory),
+  each shown in full with **Run** and **Reject**, plus **Open at Login**.
+
+Keep the service running (`uv run groot serve`, plus `deploy/ocp/start.sh` if
+you use OCP). Details: [docs/phase-3-voice.md](docs/phase-3-voice.md).
+
+## Reminders
+
+"Remind me to call the bank tomorrow at 5" proposes a reminder you confirm
+(`groot confirm <id>` or the helper's menu). When it is due, it arrives on the
+channel in `GROOT_NOTIFY_CHANNEL`: `macos` for a banner on this Mac, or
+Telegram or Discord. Reminders need `GROOT_SCHEDULER_ENABLED=true`.
 
 ## Run it in the background
 

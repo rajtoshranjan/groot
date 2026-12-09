@@ -41,6 +41,14 @@ def test_schedules_from_settings(tmp_path: Path) -> None:
     assert jobs["morning_briefing"].daily_at == time(6, 45)
 
 
+def test_reminders_are_checked_only_with_a_channel(tmp_path: Path) -> None:
+    settings = Settings(
+        timezone="Asia/Kolkata", data_dir=tmp_path, notify_channel="macos", _env_file=None
+    )
+    jobs = {s.job: s for s in schedules_from(settings)}
+    assert jobs["reminders"].every == timedelta(minutes=1)
+
+
 class FakeClock:
     def __init__(self, start: datetime) -> None:
         self.now = start

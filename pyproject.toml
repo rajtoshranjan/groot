@@ -17,13 +17,6 @@ dependencies = [
 [project.scripts]
 groot = "groot.cli:main"
 
-[project.optional-dependencies]
-voice = [
-    "mlx-whisper>=0.4 ; platform_machine == 'arm64' and sys_platform == 'darwin'",
-    "numpy>=2.0",
-    "sounddevice>=0.5",
-]
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
@@ -49,7 +42,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC"]
 strict = true
 plugins = ["pydantic.mypy"]
 files = ["src", "tests"]
-mypy_path = "src:typings"
+mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

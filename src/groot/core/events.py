@@ -17,7 +17,7 @@ class UserMessage(BaseModel):
     client: str = Field(default="unknown", pattern=r"^[a-z0-9_-]{1,32}$")
 
 
-JobName = Literal["morning_briefing", "mail_alerts", "purge"]
+JobName = Literal["morning_briefing", "mail_alerts", "purge", "reminders"]
 
 
 class TimerEvent(BaseModel):

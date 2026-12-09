@@ -1,37 +1,53 @@
 # Phase 3: voice
 
-Press one hotkey, ask out loud, hear the answer. No typing, no dictation
-settings, nothing paid.
+Hold a key, ask out loud, let go, hear the answer. No typing, no clicking,
+nothing paid, nothing downloaded beyond what macOS already has.
 
 ```
-⌥ Space  →  "tink"  →  "am I free Thursday 3 to 5?"  →  "pop"  →  Groot answers aloud
+hold ⌥ Space  →  "tink"  →  "am I free Thursday 3 to 5?"  →  let go: "pop"  →  Groot answers aloud
 ```
 
-- **Hearing you:** [Whisper](https://github.com/openai/whisper) (large-v3-turbo), running on your Mac's Apple Silicon through MLX. Free and offline: after a one-time download, your voice never leaves the machine. Only the recognised text goes to Groot, like a typed question.
+- **Hearing you:** Apple's speech recognizer (the Speech framework on macOS 26), on your Mac. Your voice never leaves the machine; only the recognized text goes to Groot, exactly like a typed question. It takes well under a second and a few MB of memory.
 - **Answering:** macOS's built-in `say`.
-- **When it stops listening:** after about a second of quiet once you've spoken (`GROOT_VOICE_SILENCE_SECONDS`), or at 15 seconds.
+- **When it listens:** only while you hold the keys. A tap shorter than 0.3 s is ignored. Holding again while it is still speaking stops the old answer.
 
 ## Set it up
 
+The helper is a menu bar app built from `clients/macos/Groot.swift`. It needs
+macOS 26 and the command line tools for `swiftc`:
+
 ```sh
-uv sync --extra voice          # the speech packages (about 1.1 GB, in .venv)
+xcode-select --install          # once, if `swiftc` is missing
+clients/macos/build.sh          # builds clients/macos/build/Groot.app
+open clients/macos/build/Groot.app
 ```
 
-The first question downloads the speech model (about 1.6 GB) into
-`.groot/models`; that one takes a few minutes. After that, recognition takes
-about 4 seconds.
-
-In Raycast, give **Talk to Groot** a hotkey. The first time, macOS asks whether
-Raycast may use the microphone: allow it. You can also run it from a terminal:
-`uv run groot talk`.
+The first time you hold ⌥Space, macOS asks whether Groot may use the
+microphone: allow it. Each rebuild is a new ad-hoc signed app, so macOS asks
+again after a rebuild. Turn on **Open at Login** in its menu to start it with
+your Mac.
 
 Groot (`uv run groot serve`) and, on your subscription, OCP
-(`deploy/ocp/start.sh`) must be running.
+(`deploy/ocp/start.sh`) must be running. The helper only runs this repo's
+`.venv/bin/groot`; it holds no logic of its own.
+
+If another app already owns ⌥Space, the helper uses ⌃⌥Space; its menu shows
+which. ⌥⇧Space opens a box for a typed question.
+
+Check recognition without the microphone:
+
+```sh
+say -o clients/macos/build/q.aiff "Am I free on Thursday between three and five?"
+clients/macos/build/Groot.app/Contents/MacOS/Groot --transcribe clients/macos/build/q.aiff en-IN
+```
 
 ## Hindi and voices
 
-Whisper detects the language. If you mix Hindi and English and it guesses
-wrong, set `GROOT_VOICE_LANGUAGE=en` or `hi`.
+Set the language you speak with `GROOT_VOICE_LOCALE` (default `en-IN`; `hi-IN`
+for Hindi), then quit and reopen the helper. English (India) uses Apple's
+newest recognizer. Hindi uses the dictation recognizer, whose model macOS
+installs only for languages you enable: add Hindi under System Settings →
+Keyboard → Dictation → Languages first.
 
 Answers are spoken in the system voice. For a different one, list them with
 `say -v '?'` and set `GROOT_VOICE_TTS_VOICE`, for example `Rishi` (English,

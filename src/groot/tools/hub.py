@@ -124,11 +124,34 @@ class ToolHub:
 
     async def read_json(self, qualified_name: str, arguments: dict[str, object]) -> dict[str, Any]:
         """Call a read tool from Groot's own jobs and parse its JSON result."""
+        tool = self._registered(qualified_name)
+        if tool.permission is not PermissionLevel.READ:
+            raise ToolError(f"jobs may only call read tools, not {qualified_name!r}")
+        return await self._call_json(tool, arguments)
+
+    async def call_internal_json(
+        self, qualified_name: str, arguments: dict[str, object]
+    ) -> dict[str, Any]:
+        """Call an internal tool, write or not, for Groot's own bookkeeping.
+
+        Only tools the registry lists as internal qualify: the model never sees
+        them, so nothing it asks for can reach this path.
+        """
+        tool = self._registered(qualified_name)
+        if not tool.internal:
+            raise ToolError(f"{qualified_name!r} is not an internal tool")
+        return await self._call_json(tool, arguments)
+
+    def _registered(self, qualified_name: str) -> RegisteredTool:
         tool = self._tools.get(qualified_name)
         if tool is None:
             raise ToolError(f"tool {qualified_name!r} is not registered")
-        if tool.permission is not PermissionLevel.READ:
-            raise ToolError(f"jobs may only call read tools, not {qualified_name!r}")
+        return tool
+
+    async def _call_json(
+        self, tool: RegisteredTool, arguments: dict[str, object]
+    ) -> dict[str, Any]:
+        qualified_name = tool.spec.name
         result = await self.call(tool, arguments)
         if result.is_error:
             raise ToolError(f"{qualified_name} failed: {result.content}")

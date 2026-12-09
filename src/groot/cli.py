@@ -7,23 +7,25 @@ run the same components in-process.
 
 import argparse
 import asyncio
+import json
 import shutil
 import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import httpx2
 from pydantic import ValidationError
 
 from groot.api.auth import create_token, read_token
 from groot.config import REPO_ROOT, Settings
+from groot.core.events import JobName
 from groot.errors import ConfigError, GrootError
 from groot.memory.profile import PROFILE_TEMPLATE
 
 RULEBOOK_EXAMPLE = REPO_ROOT / "config" / "rulebook.example.toml"
-JOBS = ("morning_briefing", "mail_alerts", "purge")
+JOBS = get_args(JobName)
 
 
 # Setup
@@ -99,35 +101,19 @@ def cmd_notify_test(settings: Settings, _: argparse.Namespace) -> None:
 
 
 def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
-    _ask(settings, args.question, client=args.client)
+    answer, proposals = _ask(settings, args.question, client=args.client)
+    if args.speak:
+        from groot.voice.speaker import speak
+
+        spoken = answer
+        if proposals:
+            spoken += "\nI've proposed an action. Nothing runs until you confirm it."
+        speak(spoken, voice=settings.voice_tts_voice)
 
 
-def cmd_talk(settings: Settings, _: argparse.Namespace) -> None:
-    """One hotkey: hear the question, answer aloud. Recognition runs on this Mac."""
-    from groot.voice.recorder import record_question
-    from groot.voice.speaker import START_SOUND, STOP_SOUND, chime, speak
-    from groot.voice.transcriber import MlxWhisperTranscriber
-
-    _request(settings, "GET", "/health")  # fail before you speak, not after
-    chime(START_SOUND)
-    print("Listening...", flush=True)
-    audio, heard = record_question(
-        silence_seconds=settings.voice_silence_seconds, max_seconds=settings.voice_max_seconds
-    )
-    chime(STOP_SOUND)
-    transcriber = MlxWhisperTranscriber(
-        settings.voice_model, language=settings.voice_language, cache_dir=settings.models_dir
-    )
-    question = transcriber.transcribe(audio) if heard else ""
-    if not question:
-        speak("I didn't catch that.", voice=settings.voice_tts_voice)
-        raise GrootError("didn't hear a question")
-    print(f"You: {question}\n", flush=True)
-    answer, proposals = _ask(settings, question, client="voice")
-    spoken = answer
-    if proposals:
-        spoken += "\nI've proposed an action. Nothing runs until you confirm it."
-    speak(spoken, voice=settings.voice_tts_voice)
+def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
+    """What the macOS helper needs to know, from the same .env as everything else."""
+    print(json.dumps({"voice_locale": settings.voice_locale}))
 
 
 def _ask(settings: Settings, text: str, *, client: str) -> tuple[str, list[dict[str, Any]]]:
@@ -153,8 +139,11 @@ def cmd_only_here(settings: Settings, _: argparse.Namespace) -> None:
     print("Flagged: only here.")
 
 
-def cmd_actions(settings: Settings, _: argparse.Namespace) -> None:
+def cmd_actions(settings: Settings, args: argparse.Namespace) -> None:
     proposals: list[dict[str, Any]] = _request(settings, "GET", "/actions")
+    if args.json:
+        print(json.dumps(proposals))
+        return
     if not proposals:
         print("No pending actions.")
     for proposal in proposals:
@@ -347,9 +336,11 @@ def _parser() -> argparse.ArgumentParser:
     ask = sub.add_parser("ask", help="ask a question")
     ask.add_argument("question")
     ask.add_argument("--client", default="cli", help="who is asking, for the request log")
-    sub.add_parser("talk", help="ask by voice and hear the answer (Apple Silicon Mac)")
+    ask.add_argument("--speak", action="store_true", help="also say the answer aloud (macOS)")
     sub.add_parser("only-here", help="flag the last answer as one nothing else could give")
-    sub.add_parser("actions", help="list writes waiting for your confirmation")
+    actions = sub.add_parser("actions", help="list writes waiting for your confirmation")
+    actions.add_argument("--json", action="store_true", help="machine-readable, for the helper")
+    sub.add_parser("client-settings", help="settings the macOS helper reads, as JSON")
     confirm = sub.add_parser("confirm", help="show a pending write in full, then run it")
     confirm.add_argument("action_id")
     confirm.add_argument("--yes", action="store_true", help="skip the y/N prompt")
@@ -376,7 +367,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "rules-check": cmd_rules_check,
     "notify-test": cmd_notify_test,
     "ask": cmd_ask,
-    "talk": cmd_talk,
+    "client-settings": cmd_client_settings,
     "only-here": cmd_only_here,
     "actions": cmd_actions,
     "confirm": cmd_confirm,

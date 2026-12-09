@@ -20,3 +20,6 @@ dist/
 
 # Groot's local data when GROOT_DATA_DIR points into the repo
 .groot/
+
+# The macOS helper build (clients/macos/build.sh)
+clients/macos/build/

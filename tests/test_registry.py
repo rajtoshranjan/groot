@@ -16,7 +16,7 @@ def write(tmp_path: Path, body: str) -> Path:
 
 
 def test_shipped_registry_loads() -> None:
-    rules, memory = load_servers(REPO_ROOT / "config" / "servers.toml")
+    rules, memory, reminders = load_servers(REPO_ROOT / "config" / "servers.toml")
     assert rules.name == "rules"
     assert rules.permission is PermissionLevel.READ
     assert rules.untrusted_content
@@ -28,6 +28,10 @@ def test_shipped_registry_loads() -> None:
     # Memory is a write, and never allowed after reading mail or calendar.
     assert memory.permission is PermissionLevel.REVERSIBLE_WRITE
     assert memory.clean_run_only
+    # Creating and cancelling reminders are proposals; delivery is Groot's own job.
+    assert reminders.permission_for("create_reminder") is PermissionLevel.REVERSIBLE_WRITE
+    assert reminders.permission_for("cancel_reminder") is PermissionLevel.REVERSIBLE_WRITE
+    assert set(reminders.internal_tools) == {"due_reminders", "mark_delivered"}
 
 
 def test_tool_permission_overrides_server_default(tmp_path: Path) -> None:

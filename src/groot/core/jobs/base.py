@@ -15,6 +15,8 @@ class JobResult:
     summary: str
     usage: Usage = field(default_factory=Usage)
     tools_called: list[str] = field(default_factory=list)
+    # A run that found nothing to do and used no model: not worth a log row.
+    quiet: bool = False
 
 
 class Job(Protocol):
