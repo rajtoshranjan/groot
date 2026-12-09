@@ -1,30 +1,82 @@
-<p align="center"><img src="docs/assets/groot-icon.png" alt="Groot's seedling icon" width="160"></p>
+<div align="center">
+
+<img src="docs/assets/groot-icon.png" alt="Groot" width="140">
 
 # Groot
 
-A personal assistant you reach with a hotkey. It answers questions about your
-calendar and mail through rules and memory you own, briefs you in the morning,
-and proposes calendar holds you confirm. It grows by adding capabilities, not
-by rewriting itself.
+**A personal assistant you reach with a hotkey.**<br>
+It answers from your calendar and mail through rules you own, runs on your own Mac,<br>
+and never acts on anything that matters without asking you.
 
-The plan, phases and gates are in [scope.md](scope.md). How the code fits
-together is in [docs/architecture.md](docs/architecture.md).
+[![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![macOS 26](https://img.shields.io/badge/macOS-26-000000?logo=apple&logoColor=white)](clients/macos)
+[![MCP](https://img.shields.io/badge/tools-MCP-5A67D8)](docs/architecture.md)
+[![Claude](https://img.shields.io/badge/model-Claude-D97757)](docs/ocp.md)
+[![mypy strict](https://img.shields.io/badge/mypy-strict-2A6DB2)](pyproject.toml)
+[![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?logo=ruff&logoColor=black)](pyproject.toml)
 
-## Kill switch
+[Features](#what-it-does) · [Quick start](#quick-start) · [Mac helper](#the-mac-helper) · [Safety](#privacy-and-safety) · [Docs](#documentation)
 
-Four steps cut the assistant off completely. Do them in this order:
+</div>
 
-1. **Delete the Gmail forwarding filters** in your real account, so no new mail reaches the assistant's account.
-2. **Remove the calendar share** from your real calendar (Settings → your calendar → Share with specific people).
-3. **Revoke the app** at <https://myaccount.google.com/permissions> while signed in to the assistant's account, then delete `~/.groot/google-token.json`.
-4. **Delete the model API key** in the Anthropic Console (or run `ant auth logout`).
+---
 
-To stop the service as well: `launchctl bootout gui/$(id -u)/io.groot.agent` on the laptop, or `docker compose -f deploy/docker/compose.yaml down` on the box. Delete the Telegram bot (@BotFather, `/deletebot`) or the Discord webhook if you set one up.
+## Why Groot
+
+Assistants that read your mail and calendar already exist. Groot is for the
+part they don't do: answering **through rules you wrote**, on **hardware you
+own**, with **every outside write confirmed by you**.
+
+- **Your rules decide what the model sees.** A rulebook filters mail before the
+  model reads it, and one-time codes and password resets are always dropped.
+- **Local first.** The service listens only on your Mac, speech is recognized
+  on the device, and the usage log keeps counts, never content.
+- **Writes are proposals.** Anything other people would see is shown to you in
+  full and runs only when you confirm it, exactly as shown.
+- **It grows by adding capabilities.** Every capability is an MCP server with a
+  permission level you set; the agent loop never changes.
+
+## What it does
+
+| | |
+| --- | --- |
+| **Ask** | "What's on tomorrow?", "Anything from Ariel since this morning?" By voice (hold ⌥/) or by typing (⌥⇧Space). |
+| **See your screen** | Hold ⌥⇧/ and Groot gets your front window's text and a screenshot: "what does this error mean?" Only when you ask. |
+| **Fill a field** | "Fill this with my free slots on Thursday" types the answer where your cursor is. Never submits. |
+| **Remind** | One-off or repeating: "every weekday at 9", "every 2 hours from 9 to 6". A chime and the reminder read aloud. |
+| **Keep your to-dos** | "I'll send Ariel the deck Friday" goes on your list, with a nudge when it's due. ⌥⇧T shows the list. |
+| **Remember you** | Facts you mention about yourself are saved as you talk ("Noted: …"); "forget that" undoes one. |
+| **Brief you** | A morning briefing and rule-triggered mail alerts, as a Mac banner, Telegram or Discord message. |
+| **Block time** | "Hold Friday 2 to 4 for the budget" proposes a calendar hold for you to confirm. |
+
+A small seedling, the **buddy**, sits by your cursor while Groot listens,
+thinks and speaks. Every feature, in full: [docs/features.md](docs/features.md).
+
+## How it works
+
+```
+ ⌥/ hotkey · typed box · CLI · phone          scheduler (briefings, reminders)
+                 │                                         │
+                 └──────────────► handle(event) ◄──────────┘
+                                       │
+                                  agent loop ──────► model (Claude, OpenAI, or any compatible server)
+                                       │
+                         MCP, with a permission check on every call
+           ┌─────────────┬─────────────┼──────────────┬──────────────┐
+         rules        reminders      todos          memory          desk
+   (your rulebook →    reminders.db   todos.db      profile.md    (fill text, typed
+   Google Calendar,                                                by the Mac helper)
+   Gmail, read-only)
+```
+
+The model never calls Google directly: it asks the rules server, which returns
+only what passes your rulebook, with no bodies, attachments or links. Details:
+[docs/architecture.md](docs/architecture.md).
 
 ## Quick start
 
-You can try the whole path before Google is set up: `.env.example` starts on
-fixture calendar and mail files.
+You can try everything before connecting Google: `.env.example` starts on
+sample calendar and mail files.
 
 ```sh
 uv sync
@@ -35,24 +87,101 @@ uv run groot serve            # in one terminal
 uv run groot ask "what's on tomorrow?"   # in another
 ```
 
-Then edit `~/.groot/profile.md` (loaded on every request) and
+Then edit `~/.groot/profile.md` (who you are, read on every question) and
 `~/.groot/rulebook.toml` (your mail rules).
 
-No API access? Run it on your Claude Pro/Max subscription through OCP instead
-of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
+> [!TIP]
+> No API access? Run Groot on your Claude Pro or Max subscription through OCP:
+> see [docs/ocp.md](docs/ocp.md).
 
-Every feature, with what it does: [docs/features.md](docs/features.md).
+Connecting your real calendar and mail: [docs/google-setup.md](docs/google-setup.md).
 
-## Phases
+## The Mac helper
 
-| Phase | Guide | What you run |
-| --- | --- | --- |
-| 0 · Shadow week | [docs/phase-0-shadow-week.md](docs/phase-0-shadow-week.md) | nothing yet: a log and a decision |
-| 1 · Calendar | [docs/google-setup.md](docs/google-setup.md), [docs/phase-1-model-comparison.md](docs/phase-1-model-comparison.md) | `google-login`, `ask`, `bakeoff` |
-| 2 · Mail and rulebook | [docs/phase-2-mail.md](docs/phase-2-mail.md) | `rules-check`, `label-mail`, `eval-mail`, `stats` |
-| 3 · Voice | [docs/phase-3-voice.md](docs/phase-3-voice.md) | the helper: hold ⌥/, speak, let go |
-| 4 · Always-on, briefings | [docs/phase-4-always-on.md](docs/phase-4-always-on.md) | Docker on the box, `run-job` |
-| 5 · Holds | [docs/phase-5-holds.md](docs/phase-5-holds.md) | `actions`, `confirm`, `reject` |
+A small menu bar app in [`clients/macos`](clients/macos) (macOS 26, Apple
+silicon). It starts the Groot service (and OCP, if you use it), keeps them
+running, and with **Open at Login** on, everything starts when you log in.
+
+```sh
+xcode-select --install          # if swiftc is missing
+clients/macos/make-cert.sh      # once: a local signing certificate, so permissions survive rebuilds
+clients/macos/build.sh
+open clients/macos/build/Groot.app
+```
+
+| Shortcut | What it does |
+| --- | --- |
+| Hold **⌥/** | Speak, let go: the answer is spoken. Speech is recognized on your Mac. |
+| Hold **⌥⇧/** | The same, with your front window's text and a screenshot. |
+| **⌥⇧Space** | Type a question; tick "Include the front window" to send it. |
+| **⌥⇧T** | Your to-do list; tick one off to finish it. |
+| **⌥⇧B** | Turn the buddy off or on. |
+| **Esc** | Stop an answer. Only taken while Groot is answering. |
+
+Any shortcut another app already owns gets ⌃ added; the menu shows the real
+keys. The menu also lists writes waiting for you, each shown in full with
+**Run** and **Reject**, and the two permissions the screen and fill features
+need (Accessibility, Screen Recording). Fills never press Enter, and are
+refused in terminals and password fields.
+
+More: [docs/phase-3-voice.md](docs/phase-3-voice.md).
+
+## Reminders, to-dos and memory
+
+- **Reminders** run straight away, since they're Groot's own list: "cancel that
+  reminder" undoes one. They arrive on `GROOT_NOTIFY_CHANNEL`: with `macos`, a
+  banner, a chime and the reminder read aloud (`GROOT_REMINDERS_ALOUD=false`
+  for the banner only); or a Telegram or Discord message.
+- **To-dos** come only from your own words, with one nudge when due.
+- **Memory** is saved as you talk, under "Learned" in `profile.md`, where you
+  can edit it.
+- Memory and to-dos are **refused in any conversation that read mail, calendar
+  or your screen**, so nothing other people wrote can become one.
+
+Reminders and nudges need `GROOT_SCHEDULER_ENABLED=true`.
+
+## Running it in the background
+
+On a Mac the helper does this for you. Without it, run the service as a
+launchd user service:
+
+```sh
+sed -e "s|__HOME__|$HOME|g" -e "s|__REPO__|$PWD|g" \
+  deploy/launchd/io.groot.agent.plist > ~/Library/LaunchAgents/io.groot.agent.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.groot.agent.plist
+```
+
+Keep FileVault on: `~/.groot` holds your tokens. To run Groot on an always-on
+box with Docker, see [docs/phase-4-always-on.md](docs/phase-4-always-on.md).
+
+## Privacy and safety
+
+- **Local only:** the service binds to loopback and requires a bearer token.
+- **Read-only Google access:** never permission to modify, draft or send mail;
+  calendar write access only for holds, and only when you turn holds on.
+- **No outbound tools:** the model can't fetch websites, send messages or call
+  webhooks. Only scheduled jobs notify, with link-free text, to one recipient
+  you chose.
+- **Other people's text is data:** mail, invites and screen contents are never
+  followed as instructions, and links are stripped everywhere.
+- **The screen only when you ask:** captured on the hotkey, password fields
+  skipped, the capture deleted as soon as it's read.
+- **Logs keep counts, not content:** never questions, answers, mail or screen
+  contents. Mail-derived records are deleted after 30 days.
+
+### Kill switch
+
+Four steps cut the assistant off completely. Do them in this order:
+
+1. **Delete the Gmail forwarding filters** in your real account, so no new mail reaches the assistant's account.
+2. **Remove the calendar share** from your real calendar (Settings → your calendar → Share with specific people).
+3. **Revoke the app** at <https://myaccount.google.com/permissions> while signed in to the assistant's account, then delete `~/.groot/google-token.json`.
+4. **Delete the model API key** in the Anthropic Console (or run `ant auth logout`).
+
+To stop the service as well: `launchctl bootout gui/$(id -u)/io.groot.agent` on
+the laptop, or `docker compose -f deploy/docker/compose.yaml down` on the box.
+Delete the Telegram bot (@BotFather, `/deletebot`) or the Discord webhook if
+you set one up.
 
 ## Commands
 
@@ -62,77 +191,41 @@ Every feature, with what it does: [docs/features.md](docs/features.md).
 | `groot serve` | Runs the local service on `127.0.0.1:8765`. |
 | `groot google-login` | Signs in to the assistant's Google account with the scopes your settings need. |
 | `groot rules-check` | Validates your mail rulebook and lists its rules. |
-| `groot notify-test` | Sends a test message to your Telegram or Discord briefing chat. |
+| `groot notify-test` | Sends a test message to your notification channel. |
 | `groot ask "..."` | Asks a question. Any write it proposes is printed in full. `--speak` also says the answer. |
-| `groot only-here` | Flags the last answer as one your existing assistant couldn't have given. |
+| `groot todos` / `groot todo-done <id>` | Lists your open to-dos, or marks one done. |
 | `groot actions` | Lists writes waiting for your confirmation. |
 | `groot confirm <id>` / `groot reject <id>` | Runs exactly the proposed write, or drops it. |
 | `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
-| `groot stats` | Weekly uses, voice uses, "only here" flags, the Gate 2 verdict and the briefing streak. |
+| `groot only-here` | Flags the last answer as one your other assistants couldn't have given. |
+| `groot stats` | Weekly use, voice use, "only here" flags, the go/no-go gate and the briefing streak. |
 | `groot label-mail` / `groot eval-mail` | Label real mail, then score Groot's triage against you (target 27 of 30). |
 | `groot bakeoff <questions.txt>` | Asks the same questions of several models, for grading. |
 
-## Hotkeys and voice (the macOS helper)
+## Roadmap
 
-A small menu bar app in `clients/macos` (macOS 26, Apple silicon). Build it
-once; it stays in this folder:
+Groot is built in phases, each with a gate it must pass before the next. The
+plan and the gates are in [scope.md](scope.md).
 
-```sh
-xcode-select --install          # if `swiftc` is missing
-clients/macos/make-cert.sh      # once: a local signing certificate, so permissions survive rebuilds
-clients/macos/build.sh
-open clients/macos/build/Groot.app
-```
+| Phase | Guide | What you run |
+| --- | --- | --- |
+| 0 · Shadow week | [phase-0-shadow-week.md](docs/phase-0-shadow-week.md) | nothing yet: a log and a decision |
+| 1 · Calendar | [google-setup.md](docs/google-setup.md), [phase-1-model-comparison.md](docs/phase-1-model-comparison.md) | `google-login`, `ask`, `bakeoff` |
+| 2 · Mail and rulebook | [phase-2-mail.md](docs/phase-2-mail.md) | `rules-check`, `label-mail`, `eval-mail`, `stats` |
+| 3 · Voice | [phase-3-voice.md](docs/phase-3-voice.md) | the helper: hold ⌥/, speak, let go |
+| 4 · Always-on, briefings | [phase-4-always-on.md](docs/phase-4-always-on.md) | Docker on the box, `run-job` |
+| 5 · Holds | [phase-5-holds.md](docs/phase-5-holds.md) | `actions`, `confirm`, `reject` |
 
-- **Hold ⌥/** (Option and the slash key), speak, let go: the answer is spoken. Speech is recognized
-  by Apple, on this Mac.
-- **Hold ⌥⇧/** to send your front window along (its text and a screenshot):
-  "what does this error mean?", "reply to this with my Thursday slots".
-- **"Fill this with…"** types the answer into the field you had focused when
-  you pressed the hotkey. It never presses Enter or submits, and refuses
-  terminals and password fields.
-- **⌥⇧Space** opens a box for a typed question (tick "Include the front
-  window" to send it); the answer shows in a window.
-- **⌥⇧T** shows your to-do list; tick one off to finish it.
-- **The buddy**, a small seedling by your cursor, appears while Groot listens,
-  thinks or speaks, and hides when it's idle. **⌥⇧B** turns it off or back on.
-- **Esc** stops an answer. It is only taken while Groot is answering.
-- Any shortcut another app already owns gets ⌃ added; the menu shows the real keys.
-- The menu bar icon lists writes waiting for you (holds), each shown in full
-  with **Run** and **Reject**, plus **Open at Login** and the permissions the
-  screen and fill features need (Accessibility, Screen Recording).
+## Documentation
 
-The helper also starts the Groot service and OCP (if you use it) and keeps
-them running, so with **Open at Login** on, everything starts when you log in.
-Details: [docs/phase-3-voice.md](docs/phase-3-voice.md).
-
-## Reminders
-
-"Remind me to call the bank tomorrow at 5" sets it straight away: reminders are
-Groot's own list, so they need no confirmation ("cancel that reminder" undoes
-one). They can repeat: "every weekday at 9", "every Monday and Thursday at
-6:30", "every 2 hours from 9 to 6". Say "I'll send Ariel the deck Friday" and
-it goes on your to-do list, with one nudge when it is due. Facts you tell it
-about yourself are remembered as you talk ("Noted: …"; "forget that" undoes
-one), but never in a conversation that read mail, calendar or your screen.
-Holds still wait for your OK. When it is due, it arrives on the
-channel in `GROOT_NOTIFY_CHANNEL`: with `macos`, a banner on this Mac, a chime
-and the reminder read aloud (`GROOT_REMINDERS_ALOUD=false` for the banner
-only); or a Telegram or Discord message. Reminders need `GROOT_SCHEDULER_ENABLED=true`.
-
-## Run it in the background
-
-On the laptop, the helper does this for you (above). Without the helper, run
-the service as a launchd user service instead:
-
-```sh
-sed -e "s|__HOME__|$HOME|g" -e "s|__REPO__|$PWD|g" \
-  deploy/launchd/io.groot.agent.plist > ~/Library/LaunchAgents/io.groot.agent.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.groot.agent.plist
-```
-
-Keep FileVault on: `~/.groot` holds your tokens. From Phase 4 it runs on an
-always-on box with Docker: see [docs/phase-4-always-on.md](docs/phase-4-always-on.md).
+| Document | What's in it |
+| --- | --- |
+| [docs/features.md](docs/features.md) | Every feature and setting, with what it does. |
+| [docs/architecture.md](docs/architecture.md) | Layers, data flow and the security model in code. |
+| [docs/google-setup.md](docs/google-setup.md) | Connecting the assistant's Google account. |
+| [docs/ocp.md](docs/ocp.md) | Running on your Claude subscription. |
+| [scope.md](scope.md) | Purpose, phases, gates and what's out of scope. |
+| [AGENTS.md](AGENTS.md) | Conventions for contributors and coding agents. |
 
 ## Development
 
@@ -143,4 +236,9 @@ uv run ruff format .   # format
 uv run mypy            # types (strict)
 ```
 
-Conventions for contributors and coding agents are in [AGENTS.md](AGENTS.md).
+Tests never call a real model or Google. Conventions are in
+[AGENTS.md](AGENTS.md).
+
+<div align="center">
+<sub>Groot's seedling icon is drawn by the same code as the buddy; regenerate it with <code>clients/macos/make-icon.sh</code>.</sub>
+</div>
