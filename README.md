@@ -39,6 +39,8 @@ Then edit `~/.groot/profile.md` (loaded on every request) and
 No API access? Run it on your Claude Pro/Max subscription through OCP instead
 of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
 
+Every feature, with what it does: [docs/features.md](docs/features.md).
+
 ## Phases
 
 | Phase | Guide | What you run |
@@ -85,8 +87,9 @@ open clients/macos/build/Groot.app
 - The menu bar icon lists writes waiting for you (holds, memory), each shown
   in full with **Run** and **Reject**, plus **Open at Login**.
 
-Keep the service running (`uv run groot serve`, plus `deploy/ocp/start.sh` if
-you use OCP). Details: [docs/phase-3-voice.md](docs/phase-3-voice.md).
+The helper also starts the Groot service and OCP (if you use it) and keeps
+them running, so with **Open at Login** on, everything starts when you log in.
+Details: [docs/phase-3-voice.md](docs/phase-3-voice.md).
 
 ## Reminders
 
@@ -99,7 +102,8 @@ only); or a Telegram or Discord message. Reminders need `GROOT_SCHEDULER_ENABLED
 
 ## Run it in the background
 
-On the laptop (Phases 1–3):
+On the laptop, the helper does this for you (above). Without the helper, run
+the service as a launchd user service instead:
 
 ```sh
 sed -e "s|__HOME__|$HOME|g" -e "s|__REPO__|$PWD|g" \

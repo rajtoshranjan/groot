@@ -14,12 +14,13 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, get_args
+from urllib.parse import urlsplit
 
 import httpx2
 from pydantic import ValidationError
 
 from groot.api.auth import create_token, read_token
-from groot.config import REPO_ROOT, Settings
+from groot.config import LOOPBACK_HOSTS, REPO_ROOT, Settings
 from groot.core.events import JobName
 from groot.errors import ConfigError, GrootError
 from groot.memory.profile import PROFILE_TEMPLATE
@@ -90,7 +91,7 @@ def cmd_notify_test(settings: Settings, _: argparse.Namespace) -> None:
 
     notifier = build_notifier(settings)
     if not notifier.enabled:
-        raise ConfigError("no channel: set GROOT_NOTIFY_CHANNEL to telegram or discord")
+        raise ConfigError("no channel: set GROOT_NOTIFY_CHANNEL to macos, telegram or discord")
     asyncio.run(
         notifier.send("Groot test", "Briefings and alerts will arrive here. Nothing to do.")
     )
@@ -112,8 +113,30 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
-    """What the macOS helper needs to know, from the same .env as everything else."""
-    print(json.dumps({"voice_locale": settings.voice_locale}))
+    """What the macOS helper needs to know, from the same .env as everything else.
+
+    The helper starts the service, and OCP when Groot uses it, unless they are
+    already running; with GROOT_SERVICE_URL set the service is elsewhere.
+    """
+    print(
+        json.dumps(
+            {
+                "voice_locale": settings.voice_locale,
+                "service_health_url": f"{settings.base_url}/health",
+                "start_service": not settings.service_url,
+                "ocp_health_url": _ocp_health_url(settings),
+                "log_dir": str(settings.data_dir / "logs"),
+            }
+        )
+    )
+
+
+def _ocp_health_url(settings: Settings) -> str | None:
+    """OCP's health check when the model is reached through it on this machine."""
+    url = urlsplit(settings.compat_base_url)
+    if settings.llm_provider != "openai_compatible" or url.hostname not in LOOPBACK_HOSTS:
+        return None
+    return f"{url.scheme}://{url.netloc}/health"
 
 
 def _ask(settings: Settings, text: str, *, client: str) -> tuple[str, list[dict[str, Any]]]:

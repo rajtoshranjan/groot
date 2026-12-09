@@ -33,7 +33,7 @@ def build_server(store: ReminderStore, *, tz: ZoneInfo, retention: timedelta) ->
 
     @server.tool()
     def create_reminder(text: str, at: str) -> dict[str, Any]:
-        """Remind the user of something at a local date-time. Needs their confirmation.
+        """Remind the user of something at a local date-time. Runs straight away.
 
         `text` is what they will be reminded of, in their words ("send the budget
         to Ariel"). `at` is a local ISO 8601 date-time with no offset, within a
@@ -57,7 +57,7 @@ def build_server(store: ReminderStore, *, tz: ZoneInfo, retention: timedelta) ->
 
     @server.tool()
     def cancel_reminder(reminder_id: str) -> dict[str, Any]:
-        """Cancel an upcoming reminder by id. Needs the user's confirmation."""
+        """Cancel an upcoming reminder by id. Runs straight away."""
         if not store.cancel(reminder_id):
             raise ToolError(f"no upcoming reminder {reminder_id!r}")
         return {"cancelled": reminder_id}

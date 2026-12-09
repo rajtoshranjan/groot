@@ -16,7 +16,14 @@ fi
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-sed "s|__GROOT_REPO__|$REPO|" "$HERE/Info.plist" > "$APP/Contents/Info.plist"
+# Apps opened at login get a bare PATH; OCP needs node and claude, so record
+# where they are now. Rebuild after moving them (a new nvm version, say).
+TOOL_PATH="/usr/bin:/bin:/usr/sbin:/sbin"
+for tool in claude node; do
+  if found="$(command -v "$tool")"; then TOOL_PATH="$(dirname "$found"):$TOOL_PATH"; fi
+done
+sed -e "s|__GROOT_REPO__|$REPO|" -e "s|__GROOT_TOOL_PATH__|$TOOL_PATH|" \
+  "$HERE/Info.plist" > "$APP/Contents/Info.plist"
 swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
   -module-cache-path "$HERE/build/module-cache" \
   -o "$APP/Contents/MacOS/Groot" "$HERE/Groot.swift" 2>&1

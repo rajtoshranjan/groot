@@ -27,9 +27,16 @@ microphone: allow it. Each rebuild is a new ad-hoc signed app, so macOS asks
 again after a rebuild. Turn on **Open at Login** in its menu to start it with
 your Mac.
 
-Groot (`uv run groot serve`) and, on your subscription, OCP
-(`deploy/ocp/start.sh`) must be running. The helper only runs this repo's
-`.venv/bin/groot`; it holds no logic of its own.
+The helper starts the Groot service and, when Groot reaches Claude through
+OCP, OCP too, unless they are already running. It restarts either one if it
+stops (giving up after three quick failures, shown in its menu), and stops
+what it started when you choose **Quit Groot**. Their output goes to
+`.groot/logs/serve.log` and `.ocp/ocp.log`. With **Open at Login** on, logging
+in to your Mac starts all of it. The helper only runs this repo's
+`.venv/bin/groot` and `deploy/ocp/start.sh`; it holds no logic of its own.
+
+Apps opened at login get a bare `PATH`, so `build.sh` records where `node` and
+`claude` are. Rebuild after they move (a new nvm Node version, for example).
 
 If another app already owns ⌥/, the helper uses ⌃⌥/; its menu shows
 which. ⌥⇧Space opens a box for a typed question.

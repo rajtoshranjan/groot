@@ -24,5 +24,7 @@
 	<string>Groot turns what you say into a question, on this Mac.</string>
 	<key>GrootRepo</key>
 	<string>__GROOT_REPO__</string>
+	<key>GrootToolPath</key>
+	<string>__GROOT_TOOL_PATH__</string>
 </dict>
 </plist>

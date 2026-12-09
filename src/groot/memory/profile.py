@@ -1,7 +1,7 @@
 """Memory you own: profile.md, written by you and loaded into the system prompt.
 
-Nothing read from mail or calendar is ever written here. Proposed additions
-(a later phase) come only from your own messages, and you approve each one.
+Nothing read from mail or calendar is ever written here. Additions come only
+from your own messages, through the memory server, and you approve each one.
 """
 
 from pathlib import Path

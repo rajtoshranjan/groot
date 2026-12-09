@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     # With the macos channel, a due reminder also chimes and is read aloud.
     reminders_aloud: bool = True
 
-    # Voice (Phase 3): hold ⌥ Space in the Groot helper (clients/macos), speak,
+    # Voice (Phase 3): hold ⌥/ in the Groot helper (clients/macos), speak,
     # let go. Recognition is Apple's, on this Mac; answers use the built-in `say`.
     voice_locale: str = "en-IN"  # "hi-IN" for Hindi
     voice_tts_voice: str = ""  # a `say -v` voice, e.g. "Rishi" or "Lekha"; empty: system voice

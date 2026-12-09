@@ -7,7 +7,9 @@
 // confirmation, shown in full before they run.
 //
 // It holds no logic of Groot's: every action is a `groot` command run from the
-// repo's own virtualenv. Built by build.sh; nothing leaves this Mac but what
+// repo's own virtualenv. At launch it starts the Groot service (and OCP, when
+// Groot uses it) unless they already run, restarts them if they exit, and stops
+// what it started when you quit it. Built by build.sh; nothing leaves this Mac but what
 // `groot ask` itself sends to the model.
 
 import AVFoundation
@@ -20,6 +22,10 @@ import Speech
 
 enum Groot {
     static let repo = Bundle.main.object(forInfoDictionaryKey: "GrootRepo") as? String ?? ""
+    /// Where `node` and `claude` were when the helper was built: apps opened at
+    /// login get a bare PATH, and OCP needs both.
+    static let toolPath = Bundle.main.object(forInfoDictionaryKey: "GrootToolPath") as? String
+        ?? "/usr/bin:/bin:/usr/sbin:/sbin"
 
     struct Output {
         let status: Int32
@@ -278,6 +284,142 @@ final class Hotkeys {
     }
 }
 
+// MARK: - Background services (the Groot service, OCP)
+
+/// Keeps one background program running while the helper runs.
+@MainActor
+final class Supervised {
+    enum State: Equatable { case starting, running, failed(String) }
+
+    let name: String
+    private let health: URL
+    private let command: [String]
+    private let log: URL
+    private var process: Process?
+    private var startedAt = Date.distantPast
+    private var quickExits = 0
+    private var stopping = false
+    private(set) var state = State.starting
+    private static let quickExit: TimeInterval = 15
+    private static let giveUpAfter = 3
+
+    init(name: String, health: URL, command: [String], log: URL) {
+        self.name = name
+        self.health = health
+        self.command = command
+        self.log = log
+    }
+
+    /// Starts it unless something already answers its health check.
+    func ensureRunning() async {
+        if await isHealthy() {
+            state = .running
+            return
+        }
+        start()
+    }
+
+    func stop() {
+        stopping = true
+        process?.terminate()
+    }
+
+    private func start() {
+        state = .starting
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: command[0])
+        process.arguments = Array(command.dropFirst())
+        process.currentDirectoryURL = URL(fileURLWithPath: Groot.repo)
+        var environment = ProcessInfo.processInfo.environment
+        environment["PATH"] = Groot.toolPath
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        if let output = Self.appending(to: log) {
+            process.standardOutput = output
+            process.standardError = output
+        }
+        process.terminationHandler = { [weak self] _ in
+            Task { @MainActor in self?.exited() }
+        }
+        do {
+            try process.run()
+        } catch {
+            state = .failed("could not start: \(error.localizedDescription)")
+            return
+        }
+        self.process = process
+        startedAt = Date()
+        Task {
+            for _ in 0..<40 where self.process === process {
+                if await isHealthy() {
+                    state = .running
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
+    }
+
+    private func exited() {
+        process = nil
+        guard !stopping else { return }
+        quickExits = Date().timeIntervalSince(startedAt) < Self.quickExit ? quickExits + 1 : 0
+        if quickExits >= Self.giveUpAfter {
+            state = .failed("keeps stopping; see \(log.path)")
+            return
+        }
+        state = .starting
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if !stopping { start() }
+        }
+    }
+
+    private func isHealthy() async -> Bool {
+        var request = URLRequest(url: health)
+        request.timeoutInterval = 1
+        guard let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
+    private static func appending(to file: URL) -> FileHandle? {
+        let manager = FileManager.default
+        try? manager.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
+        if !manager.fileExists(atPath: file.path) {
+            manager.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
+        let handle = try? FileHandle(forWritingTo: file)
+        _ = try? handle?.seekToEnd()
+        return handle
+    }
+
+    var statusLine: String {
+        switch state {
+        case .starting: "\(name): starting…"
+        case .running: "\(name): running"
+        case .failed(let reason): "\(name): \(reason)"
+        }
+    }
+}
+
+struct ClientSettings: Decodable {
+    let voiceLocale: String
+    let serviceHealthUrl: String
+    let startService: Bool
+    let ocpHealthUrl: String?
+    let logDir: String
+
+    enum CodingKeys: String, CodingKey {
+        case voiceLocale = "voice_locale"
+        case serviceHealthUrl = "service_health_url"
+        case startService = "start_service"
+        case ocpHealthUrl = "ocp_health_url"
+        case logDir = "log_dir"
+    }
+}
+
 // MARK: - The app
 
 struct Proposal: Decodable {
@@ -326,6 +468,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var pressedAt = Date.distantPast
     private var answering: Process?
     private var proposals: [Proposal] = []
+    private var services: [Supervised] = []
     private static let shortestHold: TimeInterval = 0.3
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -339,15 +482,43 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
         Task {
             let output = await Groot.run(["client-settings"])
-            if let data = output.stdout.data(using: .utf8),
-                let settings = try? JSONDecoder().decode([String: String].self, from: data),
-                let identifier = settings["voice_locale"]
-            {
-                locale = Locale(identifier: identifier)
-            } else if output.status != 0 {
-                say("Groot could not read its settings. \(output.error)")
+            guard output.status == 0, let data = output.stdout.data(using: .utf8),
+                let settings = try? JSONDecoder().decode(ClientSettings.self, from: data)
+            else {
+                fail("Groot could not read its settings. \(output.error)")
+                return
             }
+            locale = Locale(identifier: settings.voiceLocale)
+            await startServices(settings)
             await refreshProposals()
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        services.forEach { $0.stop() }
+    }
+
+    /// OCP first (when Groot reaches the model through it), then the service.
+    private func startServices(_ settings: ClientSettings) async {
+        let ocpServer = Groot.repo + "/.ocp/src/server.mjs"
+        if let url = settings.ocpHealthUrl.flatMap(URL.init(string:)),
+            FileManager.default.fileExists(atPath: ocpServer)
+        {
+            services.append(
+                Supervised(
+                    name: "Claude (OCP)", health: url,
+                    command: ["/bin/bash", Groot.repo + "/deploy/ocp/start.sh"],
+                    log: URL(fileURLWithPath: Groot.repo + "/.ocp/ocp.log")))
+        }
+        if settings.startService, let url = URL(string: settings.serviceHealthUrl) {
+            services.append(
+                Supervised(
+                    name: "Groot service", health: url,
+                    command: [Groot.repo + "/.venv/bin/groot", "serve"],
+                    log: URL(fileURLWithPath: settings.logDir + "/serve.log")))
+        }
+        for service in services {
+            await service.ensureRunning()
         }
     }
 
@@ -438,6 +609,11 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let hint = NSMenuItem(title: "Hold \(hotkeys?.talkLabel ?? "⌥/") to talk, ⌥⇧Space to type", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         menu.addItem(hint)
+        for service in services {
+            let status = NSMenuItem(title: service.statusLine, action: nil, keyEquivalent: "")
+            status.isEnabled = false
+            menu.addItem(status)
+        }
         menu.addItem(.separator())
         if proposals.isEmpty {
             let none = NSMenuItem(title: "No writes waiting", action: nil, keyEquivalent: "")
@@ -456,7 +632,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
-        menu.addItem(item("Quit Groot Helper", #selector(quit)))
+        menu.addItem(item("Quit Groot", #selector(quit)))
         Task { await refreshProposals() }
     }
 
