@@ -92,8 +92,8 @@ open clients/macos/build/Groot.app
 - **⌥⇧Space** opens a box for a typed question (tick "Include the front
   window" to send it); the answer shows in a window.
 - **⌥⇧T** shows your to-do list; tick one off to finish it.
-- **⌥⇧B** shows or hides the buddy, a small seedling by your cursor that
-  listens, thinks and speaks with Groot.
+- **The buddy**, a small seedling by your cursor, appears while Groot listens,
+  thinks or speaks, and hides when it's idle. **⌥⇧B** turns it off or back on.
 - **Esc** stops an answer. It is only taken while Groot is answering.
 - Any shortcut another app already owns gets ⌃ added; the menu shows the real keys.
 - The menu bar icon lists writes waiting for you (holds), each shown in full

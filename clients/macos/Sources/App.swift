@@ -317,8 +317,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
         menu.addItem(item("Ask by typing…", #selector(typeQuestion)))
         menu.addItem(item("To-dos…", #selector(showTodos)))
-        let buddyItem = item("Show Buddy", #selector(toggleBuddy))
-        buddyItem.state = buddy?.isShown == true ? .on : .off
+        let buddyItem = item("Show Buddy While Working", #selector(toggleBuddy))
+        buddyItem.state = buddy?.isEnabled == true ? .on : .off
         menu.addItem(buddyItem)
         menu.addItem(item("Only Groot could answer that", #selector(onlyHere)))
         let login = item("Open at Login", #selector(toggleLogin))

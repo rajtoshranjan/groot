@@ -1,6 +1,8 @@
-// The buddy: a small seedling that sits by the cursor and shows what Groot is
-// doing. Clicks pass straight through it; it never takes focus. ⌥⇧B shows or
-// hides it, and the choice is remembered. Its look lives in SeedlingView alone.
+// The buddy: a small seedling by the cursor while Groot is working (listening,
+// thinking, speaking, or showing an error or a stop). It hides when Groot is
+// idle. Clicks pass straight through it; it never takes focus. On by default;
+// ⌥⇧B turns it off or on, and the choice is remembered. Its look lives in
+// SeedlingView alone.
 
 import AppKit
 import SwiftUI
@@ -138,10 +140,11 @@ private struct Smile: Shape {
 
 @MainActor
 final class Buddy {
-    private static let shownKey = "buddyShown"
+    private static let enabledKey = "buddyEnabled"
     private static let offset = CGPoint(x: 24, y: 24)
     private let model = BuddyModel()
     private var monitors: [Any] = []
+    private var visible = false
     private var settle: Task<Void, Never>?
     private lazy var panel: NSPanel = {
         let size = SeedlingView.size
@@ -158,26 +161,37 @@ final class Buddy {
         return panel
     }()
 
-    var isShown: Bool { UserDefaults.standard.bool(forKey: Self.shownKey) }
-
-    init() {
-        if isShown { show() }
-    }
+    /// Whether the buddy appears at all; it is on until the user turns it off.
+    var isEnabled: Bool { UserDefaults.standard.object(forKey: Self.enabledKey) as? Bool ?? true }
 
     func toggle() {
-        UserDefaults.standard.set(!isShown, forKey: Self.shownKey)
-        if isShown { show() } else { hide() }
+        UserDefaults.standard.set(!isEnabled, forKey: Self.enabledKey)
+        update()
     }
 
-    /// `stopped` and `error` are brief: the buddy goes back to idle after two seconds.
+    /// `stopped` and `error` are brief: the buddy goes back to idle, and away,
+    /// after two seconds.
     func set(_ state: BuddyState) {
         settle?.cancel()
         model.state = state
         if state != .listening { model.level = 0 }
+        update()
         guard state == .stopped || state == .error else { return }
         settle = Task {
             try? await Task.sleep(for: .seconds(2))
-            if !Task.isCancelled { model.state = .idle }
+            guard !Task.isCancelled else { return }
+            model.state = .idle
+            update()
+        }
+    }
+
+    /// Shown only while enabled and Groot is doing something.
+    private func update() {
+        let wanted = isEnabled && model.state != .idle
+        if wanted && !visible {
+            show()
+        } else if !wanted && visible {
+            hide()
         }
     }
 
@@ -186,6 +200,7 @@ final class Buddy {
     }
 
     private func show() {
+        visible = true
         follow()
         panel.orderFrontRegardless()
         let events: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
@@ -204,6 +219,7 @@ final class Buddy {
     }
 
     private func hide() {
+        visible = false
         monitors.forEach(NSEvent.removeMonitor)
         monitors.removeAll()
         panel.orderOut(nil)
