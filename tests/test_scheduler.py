@@ -61,7 +61,7 @@ async def test_runs_jobs_on_time_and_survives_a_failing_job() -> None:
         if len(fired) == 5:
             raise SystemExit  # ends the test: the scheduler catches only Exception
         if event.job == "mail_alerts":
-            raise RuntimeError("ntfy is down")
+            raise RuntimeError("Telegram is down")
 
     scheduler = Scheduler(
         fire,

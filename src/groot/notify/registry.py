@@ -2,12 +2,17 @@
 
 from groot.config import Settings
 from groot.notify.base import Notifier, NullNotifier
-from groot.notify.ntfy import NtfyNotifier
+from groot.notify.discord import DiscordNotifier
+from groot.notify.telegram import TelegramNotifier
 
 
 def build_notifier(settings: Settings) -> Notifier:
-    if settings.notify_channel == "ntfy":
-        return NtfyNotifier(
-            settings.ntfy_url, settings.ntfy_topic, settings.ntfy_token.get_secret_value()
-        )
-    return NullNotifier()
+    match settings.notify_channel:
+        case "telegram":
+            return TelegramNotifier(
+                settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id
+            )
+        case "discord":
+            return DiscordNotifier(settings.discord_webhook_url.get_secret_value())
+        case "none":
+            return NullNotifier()

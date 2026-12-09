@@ -5,10 +5,12 @@ from groot.errors import ConfigError
 from groot.llm.anthropic import AnthropicProvider
 from groot.llm.base import BaseLLMProvider
 from groot.llm.openai import OpenAIProvider
+from groot.llm.openai_compatible import OpenAICompatibleProvider
 
 PROVIDERS: dict[str, type[BaseLLMProvider]] = {
     AnthropicProvider.name: AnthropicProvider,
     OpenAIProvider.name: OpenAIProvider,
+    OpenAICompatibleProvider.name: OpenAICompatibleProvider,
 }
 
 

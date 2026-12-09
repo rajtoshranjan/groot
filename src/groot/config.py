@@ -4,6 +4,7 @@ from datetime import time
 from functools import cached_property
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import SecretStr, field_validator
@@ -35,6 +36,11 @@ class Settings(BaseSettings):
     llm_provider: str = "anthropic"
     anthropic_model: str = "claude-opus-5-5"
     openai_model: str = ""  # set when you run the Phase 1 comparison
+    # Any OpenAI-compatible Chat Completions server, such as OCP on your Claude
+    # subscription (docs/ocp.md). Plain http only to this machine.
+    compat_base_url: str = "http://127.0.0.1:3456/v1"
+    compat_model: str = "claude-opus-5-5"
+    compat_api_key: SecretStr = SecretStr("")
     effort: Effort = "medium"
     max_tool_rounds: int = 8
 
@@ -58,10 +64,11 @@ class Settings(BaseSettings):
     alert_interval_minutes: int = 10  # 0 disables mail alerts
     retention_days: int = 30  # mail-derived rows are deleted after this
 
-    notify_channel: Literal["none", "ntfy"] = "none"
-    ntfy_url: str = "https://ntfy.sh"
-    ntfy_topic: str = ""
-    ntfy_token: SecretStr = SecretStr("")
+    # Where briefings and alerts go: one chat you own (docs/phase-4-always-on.md).
+    notify_channel: Literal["none", "telegram", "discord"] = "none"
+    telegram_bot_token: SecretStr = SecretStr("")
+    telegram_chat_id: str = ""
+    discord_webhook_url: SecretStr = SecretStr("")
 
     # The calendar to read: your own address once it is shared with the
     # assistant's account, or "primary" for the assistant account's own.
@@ -87,6 +94,15 @@ class Settings(BaseSettings):
         if value not in LOOPBACK_HOSTS:
             raise ValueError(f"host must be a loopback address, got {value!r}")
         return value
+
+    @field_validator("compat_base_url")
+    @classmethod
+    def _https_or_loopback(cls, value: str) -> str:
+        # Prompts carry calendar and mail: never in clear over a network.
+        url = urlsplit(value)
+        if url.scheme == "https" or (url.scheme == "http" and url.hostname in LOOPBACK_HOSTS):
+            return value.rstrip("/")
+        raise ValueError(f"compat_base_url must be https, or http to this machine; got {value!r}")
 
     @field_validator("service_url")
     @classmethod

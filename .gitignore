@@ -14,3 +14,9 @@ dist/
 .DS_Store
 .idea/
 .vscode/
+
+# OCP (Open Claude Proxy): source, token and data, see docs/ocp.md
+.ocp/
+
+# Groot's local data when GROOT_DATA_DIR points into the repo
+.groot/

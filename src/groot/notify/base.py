@@ -1,22 +1,26 @@
 """Notifiers: the one outbound path, to one fixed recipient you configure.
 
 The model never gets a notifier as a tool. Jobs call it with finished text,
-which is stripped of links first so no client fetches a preview.
+which is stripped of links first, and channels turn previews off as well.
 """
 
 from abc import ABC, abstractmethod
+from typing import ClassVar
 
 from groot.domain.text import strip_links, truncate
 
-BODY_LIMIT = 3500
+TITLE_LIMIT = 120
 
 
 class Notifier(ABC):
     name: str
+    # Leaves room for the title within the channel's own message limit.
+    body_limit: ClassVar[int] = 3500
 
     async def send(self, title: str, body: str) -> None:
         await self._deliver(
-            truncate(strip_links(title), 120), truncate(strip_links(body), BODY_LIMIT)
+            truncate(strip_links(title), TITLE_LIMIT),
+            truncate(strip_links(body), self.body_limit),
         )
 
     @property

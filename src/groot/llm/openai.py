@@ -5,7 +5,8 @@ Uses the Responses API. The conversation is kept server-side and chained with
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import openai
@@ -88,7 +89,7 @@ class OpenAIProvider(BaseLLMProvider):
         text: ResponseTextConfigParam | None = None,
     ) -> Response:
         reasoning: Reasoning = {"effort": self.settings.effort}
-        try:
+        with mapped_errors("OpenAI", credentials_hint="check OPENAI_API_KEY"):
             return await self.client().responses.create(
                 model=self.model,
                 instructions=instructions,
@@ -99,14 +100,21 @@ class OpenAIProvider(BaseLLMProvider):
                 reasoning=reasoning,
                 text=openai.omit if text is None else text,
             )
-        except openai.AuthenticationError as exc:
-            raise LLMError("OpenAI rejected the credentials; check OPENAI_API_KEY.") from exc
-        except openai.RateLimitError as exc:
-            raise LLMError("OpenAI rate limit reached; try again shortly.") from exc
-        except openai.APIStatusError as exc:
-            raise LLMError(f"OpenAI API error {exc.status_code}: {exc.message}") from exc
-        except openai.APIConnectionError as exc:
-            raise LLMError("Could not reach the OpenAI API.") from exc
+
+
+@contextmanager
+def mapped_errors(service: str, *, credentials_hint: str) -> Iterator[None]:
+    """Turn OpenAI SDK errors into LLMError. Shared with the OpenAI-compatible adapter."""
+    try:
+        yield
+    except openai.AuthenticationError as exc:
+        raise LLMError(f"{service} rejected the credentials; {credentials_hint}.") from exc
+    except openai.RateLimitError as exc:
+        raise LLMError(f"{service} rate limit reached; try again shortly.") from exc
+    except openai.APIStatusError as exc:
+        raise LLMError(f"{service} error {exc.status_code}: {exc.message}") from exc
+    except openai.APIConnectionError as exc:
+        raise LLMError(f"Could not reach {service}.") from exc
 
 
 class OpenAISession(LLMSession):

@@ -1,8 +1,8 @@
-# The always-on box (Phase 4): Groot plus a private ntfy server.
+# The always-on box (Phase 4).
 #
-# Both use the host's network and bind to 127.0.0.1 only. Your phone reaches
-# them through `tailscale serve`, never through an open port. See
-# docs/phase-4-always-on.md.
+# Uses the host's network and binds to 127.0.0.1 only. Your phone and laptop
+# reach it through `tailscale serve`, never through an open port. Briefings go
+# to the Telegram or Discord chat set in .env. See docs/phase-4-always-on.md.
 name: groot
 
 services:
@@ -16,29 +16,8 @@ services:
     environment:
       GROOT_DATA_DIR: /data
       GROOT_SCHEDULER_ENABLED: "true"
-      GROOT_NOTIFY_CHANNEL: ntfy
-      GROOT_NTFY_URL: http://127.0.0.1:2586
-      # The box has no browser for `ant auth login`; use an API key here.
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?set ANTHROPIC_API_KEY}
     volumes:
       - groot-data:/data
 
-  ntfy:
-    image: binwiederhier/ntfy
-    command: serve
-    network_mode: host
-    restart: unless-stopped
-    environment:
-      NTFY_LISTEN_HTTP: 127.0.0.1:2586
-      NTFY_BASE_URL: ${NTFY_BASE_URL:?set NTFY_BASE_URL to your tailscale serve URL}
-      NTFY_CACHE_FILE: /var/lib/ntfy/cache.db
-      NTFY_AUTH_FILE: /var/lib/ntfy/auth.db
-      NTFY_AUTH_DEFAULT_ACCESS: deny-all
-      # iOS only: ntfy.sh relays a wake-up ping holding a message id, never the text.
-      NTFY_UPSTREAM_BASE_URL: https://ntfy.sh
-    volumes:
-      - ntfy-data:/var/lib/ntfy
-
 volumes:
   groot-data:
-  ntfy-data:

@@ -17,7 +17,7 @@ Four steps cut the assistant off completely. Do them in this order:
 3. **Revoke the app** at <https://myaccount.google.com/permissions> while signed in to the assistant's account, then delete `~/.groot/google-token.json`.
 4. **Delete the model API key** in the Anthropic Console (or run `ant auth logout`).
 
-To stop the service as well: `launchctl bootout gui/$(id -u)/io.groot.agent` on the laptop, or `docker compose -f deploy/docker/compose.yaml down` on the box. On the box, also delete the ntfy token (`ntfy token remove`).
+To stop the service as well: `launchctl bootout gui/$(id -u)/io.groot.agent` on the laptop, or `docker compose -f deploy/docker/compose.yaml down` on the box. Delete the Telegram bot (@BotFather, `/deletebot`) or the Discord webhook if you set one up.
 
 ## Quick start
 
@@ -35,6 +35,9 @@ uv run groot ask "what's on tomorrow?"   # in another
 
 Then edit `~/.groot/profile.md` (loaded on every request) and
 `~/.groot/rulebook.toml` (your mail rules).
+
+No API access? Run it on your Claude Pro/Max subscription through OCP instead
+of `ant auth login`: see [docs/ocp.md](docs/ocp.md).
 
 ## Phases
 
@@ -55,6 +58,7 @@ Then edit `~/.groot/profile.md` (loaded on every request) and
 | `groot serve` | Runs the local service on `127.0.0.1:8765`. |
 | `groot google-login` | Signs in to the assistant's Google account with the scopes your settings need. |
 | `groot rules-check` | Validates your mail rulebook and lists its rules. |
+| `groot notify-test` | Sends a test message to your Telegram or Discord briefing chat. |
 | `groot ask "..."` | Asks a question. Any write it proposes is printed in full. |
 | `groot only-here` | Flags the last answer as one your existing assistant couldn't have given. |
 | `groot actions` | Lists writes waiting for your confirmation. |

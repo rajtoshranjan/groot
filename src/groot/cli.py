@@ -83,6 +83,18 @@ def cmd_rules_check(settings: Settings, _: argparse.Namespace) -> None:
         print(f"  {rule.name:<16}{rule.action.value:<9}{matches}")
 
 
+def cmd_notify_test(settings: Settings, _: argparse.Namespace) -> None:
+    from groot.notify.registry import build_notifier
+
+    notifier = build_notifier(settings)
+    if not notifier.enabled:
+        raise ConfigError("no channel: set GROOT_NOTIFY_CHANNEL to telegram or discord")
+    asyncio.run(
+        notifier.send("Groot test", "Briefings and alerts will arrive here. Nothing to do.")
+    )
+    print(f"Sent a test message through {notifier.name}.")
+
+
 # Client commands: they talk to the running service
 
 
@@ -296,6 +308,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("serve", help="run the local service")
     sub.add_parser("google-login", help="sign in to the assistant's Google account")
     sub.add_parser("rules-check", help="validate your mail rulebook and list its rules")
+    sub.add_parser("notify-test", help="send a test message to your briefing channel")
 
     ask = sub.add_parser("ask", help="ask a question")
     ask.add_argument("question")
@@ -326,6 +339,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "serve": cmd_serve,
     "google-login": cmd_google_login,
     "rules-check": cmd_rules_check,
+    "notify-test": cmd_notify_test,
     "ask": cmd_ask,
     "only-here": cmd_only_here,
     "actions": cmd_actions,

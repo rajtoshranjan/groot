@@ -10,7 +10,7 @@ those.
  core/scheduler.py ───────TimerEvent────────────────────▶      │      │
                                                                │      └─▶ core/jobs/  briefing, alerts, purge
                                                                ▼                  │         │
-                                                        agent/loop.py             │         └─▶ notify/ (ntfy)
+                                                        agent/loop.py             │         └─▶ notify/ (Telegram, Discord)
                                                          │        │               │
                                      llm/base.py ◀───────┘        └──▶ tools/hub.py ◀┘
                                       │      │                          │ MCP (stdio)
@@ -26,8 +26,8 @@ those.
 | --- | --- | --- |
 | `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
 | `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene | config, errors |
-| `llm/` | The neutral model interface, the Anthropic and OpenAI adapters, the registry | config, errors, domain |
-| `notify/` | The one outbound path (ntfy), used only by jobs | config, errors, domain |
+| `llm/` | The neutral model interface, the Anthropic, OpenAI and OpenAI-compatible (OCP) adapters, the registry | config, errors, domain |
+| `notify/` | The one outbound path (Telegram or Discord, one fixed chat), used only by jobs | config, errors, domain |
 | `tools/` | The server registry (`servers.toml`) and the MCP hub | domain, llm |
 | `storage/` | SQLite schema and repositories: request log, pending actions, alerts, briefings | domain, llm |
 | `memory/` | Reading `profile.md` | config |

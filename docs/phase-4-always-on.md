@@ -7,68 +7,83 @@ adds a timer as a second event source, and sends you two kinds of message:
 - **The morning briefing**: today's calendar and the mail that matters since the last one. Code gathers the data; the model writes the text with no tools; code sends it, stripped of links.
 - **Alerts**: sender and subject, when one of your `alert` rules fires. No model is involved. Each message alerts once.
 
-Both go to one recipient: a private ntfy server on the box, which your phone
-reaches over Tailscale. The model never gets a way to send anything.
+Both go to one chat you own, on Telegram or Discord. The model never gets a
+way to send anything: only Groot's own jobs post, to that one chat, as plain
+text with links removed and previews off.
 
-## 1. The box
+Telegram and Discord are free, but their servers see the text. Briefings
+contain your schedule and mail subjects, so keep the chat private.
 
-1. Install Docker and [Tailscale](https://tailscale.com/download/linux), and run `sudo tailscale up`. Install Tailscale on your phone and laptop too.
-2. Turn on disk encryption (LUKS) when you install the OS: the box holds your tokens.
-3. Clone this repo, then copy `.env` from your laptop and set:
+## 1. Pick a channel
+
+**Telegram** (recommended: a private chat with your own bot, pushed to your phone):
+
+1. In Telegram, message **@BotFather**, send `/newbot`, and copy the token it gives you.
+2. Open a chat with your new bot and send it any message.
+3. Find your chat id. Open
+   `https://api.telegram.org/bot<token>/getUpdates` in a browser and copy
+   `"chat":{"id": ...}`.
+4. In `.env`:
 
    ```sh
-   GROOT_GOOGLE_SOURCE=google
-   GROOT_NTFY_TOPIC=briefings-<random letters>
-   GROOT_NTFY_TOKEN=          # filled in at step 3
+   GROOT_NOTIFY_CHANNEL=telegram
+   GROOT_TELEGRAM_BOT_TOKEN=<token>
+   GROOT_TELEGRAM_CHAT_ID=<chat id>
    ```
 
-## 2. Phone access with `tailscale serve`
+The bot only sends to that chat id and never reads messages, so nobody else
+can make it say anything.
 
-Both services bind to 127.0.0.1 only. `tailscale serve` gives them HTTPS
-addresses visible only inside your tailnet:
+**Discord** (a channel in a private server):
+
+1. Create a server with only you in it, and a channel such as `#groot`.
+2. Channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.
+3. In `.env`:
+
+   ```sh
+   GROOT_NOTIFY_CHANNEL=discord
+   GROOT_DISCORD_WEBHOOK_URL=https://discord.com/api/webhooks/...
+   ```
+
+The webhook URL is a secret: anyone holding it can post to that channel.
+Turn on notifications for the channel in the Discord app.
+
+Then check it: `uv run groot notify-test`.
+
+## 2. The box
+
+1. Install Docker, Node.js 22.13+, Claude Code and [Tailscale](https://tailscale.com/download/linux), and run `sudo tailscale up`. Install Tailscale on your phone and laptop too.
+2. Turn on disk encryption (LUKS) when you install the OS: the box holds your tokens.
+3. Clone this repo, copy `.env` from your laptop, and set `GROOT_GOOGLE_SOURCE=google`.
+4. The model: on your subscription, set up OCP on the box the same way as on the laptop (docs/ocp.md: `deploy/ocp/setup.sh`, `claude setup-token`, `deploy/ocp/save-token.sh`) and keep `deploy/ocp/start.sh` running, for example in a `tmux` session. With API access instead, add `ANTHROPIC_API_KEY=...` to `.env`.
+
+## 3. Start it
 
 ```sh
-sudo tailscale serve --bg --https=443  http://127.0.0.1:8765   # Groot
-sudo tailscale serve --bg --https=8443 http://127.0.0.1:2586   # ntfy
+docker compose -f deploy/docker/compose.yaml up -d --build
+docker compose -f deploy/docker/compose.yaml exec groot groot init
+```
+
+Move your files from the laptop's data directory into the container's volume
+(`docker compose cp`, then fix ownership): `profile.md`, `rulebook.toml` and
+`google-token.json`. Signing in to Google needs a browser, so do
+`groot google-login` on the laptop and copy the token over.
+
+For your phone and laptop to ask questions, give the service an HTTPS address
+inside your tailnet. It still listens on 127.0.0.1 only:
+
+```sh
+sudo tailscale serve --bg --https=443 http://127.0.0.1:8765
 tailscale serve status        # shows https://<box>.<tailnet>.ts.net
 ```
 
 Never use `tailscale funnel`: that publishes to the internet.
 
-## 3. Start it
-
-```sh
-export ANTHROPIC_API_KEY=...                                  # from the Anthropic Console
-export NTFY_BASE_URL=https://<box>.<tailnet>.ts.net:8443
-docker compose -f deploy/docker/compose.yaml up -d --build
-docker compose -f deploy/docker/compose.yaml exec groot groot init
-```
-
-Move your files from the laptop's `~/.groot` into the container's volume
-(`docker compose cp`, then fix ownership): `profile.md`, `rulebook.toml` and
-`google-token.json`. Signing in to Google needs a browser, so do
-`groot google-login` on the laptop and copy the token over.
-
-Set up ntfy so only Groot can publish and only your phone can read:
-
-```sh
-alias ntfy='docker compose -f deploy/docker/compose.yaml exec ntfy ntfy'
-ntfy user add --role=admin groot
-ntfy token add groot                       # put the tk_... token in GROOT_NTFY_TOKEN
-ntfy user add phone
-ntfy access phone briefings-<random letters> read-only
-docker compose -f deploy/docker/compose.yaml up -d   # pick up the token
-```
-
-In the ntfy phone app: Settings → add your server
-(`https://<box>.<tailnet>.ts.net:8443`) with the `phone` user, then subscribe
-to the topic. On iOS, ntfy.sh relays only a wake-up ping with a message id; the
-text comes from your box.
-
 ## 4. Check it
 
 ```sh
-groot run-job morning_briefing     # inside the container, or from the laptop below
+groot notify-test                  # inside the container
+groot run-job morning_briefing     # or from the laptop, once step 5 is done
 groot run-job mail_alerts
 ```
 
