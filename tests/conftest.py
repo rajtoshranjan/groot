@@ -10,6 +10,7 @@ from groot.config import REPO_ROOT, Settings
 from groot.domain.calendar import HoldCalendar
 from groot.llm.base import (
     BaseLLMProvider,
+    ImageInput,
     LLMSession,
     ModelTurn,
     StopReason,
@@ -81,8 +82,9 @@ class ScriptedSession(LLMSession):
     def __init__(self, provider: "ScriptedProvider") -> None:
         self._provider = provider
 
-    def add_user_text(self, text: str) -> None:
+    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
         self._provider.user_texts.append(text)
+        self._provider.user_images.append(image)
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         self._provider.outcomes.extend(outcomes)
@@ -109,6 +111,7 @@ class ScriptedProvider(BaseLLMProvider):
         self.systems: list[str] = []
         self.tools: list[ToolSpec] = []
         self.user_texts: list[str] = []
+        self.user_images: list[ImageInput | None] = []
         self.outcomes: list[ToolOutcome] = []
 
     def open_session(self, *, system: str, tools: Sequence[ToolSpec]) -> LLMSession:

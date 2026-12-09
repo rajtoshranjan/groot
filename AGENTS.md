@@ -20,7 +20,7 @@ edit to the loop. First-party servers live in `servers/<name>/`.
 
 ### Permission Levels Belong To The Registry
 
-A tool's level (`read`, `private_write`, `reversible_write`, `irreversible_write`, `physical`)
+A tool's level (`read`, `private_write`, `local_input`, `reversible_write`, `irreversible_write`, `physical`)
 is set in `config/servers.toml`, never by the server or its annotations. The
 loop enforces it through `domain/permissions.py`. Never add a path that runs a
 tool without that check.
@@ -47,16 +47,22 @@ transcript inside their `LLMSession` and replay assistant turns unchanged.
 Clients and triggers enter through `EventHandler.handle(event)`: user messages
 and the scheduler's `TimerEvent`s alike. Clients (`cli.py`, `clients/`) hold no
 logic. Voice (`voice/`) only turns speech into a question and an answer into
-speech, on the user's Mac; the question then travels like a typed one.
+speech, on the user's Mac; the question then travels like a typed one. The
+helper's screen capture and fill only move text: what to say and type is
+decided by the service.
 
 ### Writes Are Proposals
 
-A tool above `private_write` never runs inside the loop. `private_write` is
+A tool above `local_input` never runs inside the loop. `private_write` is
 only for changes to Groot's own local data that nobody else sees and one call
-undoes (reminders); anything that reaches another system, other people or
-`profile.md` is at least `reversible_write`. Such a tool becomes a `PendingAction`,
-shown in full, and runs only through `core/actions.py` after the user confirms
-it, exactly as stored.
+undoes (reminders, to-dos, memory in `profile.md`); memory and to-dos are also
+`clean_run_only`, so they come only from the user's own words. `local_input` is
+only text the client types into the field the user had focused: it never
+submits or presses a key, and is offered only when the event says `can_fill`.
+Anything that reaches another system or other people is at least
+`reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and
+runs only through `core/actions.py` after the user confirms it, exactly as
+stored.
 
 ### Security Invariants
 
@@ -67,9 +73,12 @@ it, exactly as stored.
 - Google scopes stay read-only (`integrations/google/oauth.py`), except
   `calendar.events` when holds are on, for the assistant-owned calendar.
 - Never `gmail.modify`, `gmail.compose` or `gmail.send`.
-- The request log stores counts and ids, never questions, answers or bodies.
-- Nothing read from mail or calendar is ever written to `profile.md`: the memory
-  server is `clean_run_only`.
+- The request log stores counts and ids, never questions, answers, bodies,
+  screen contents or fills.
+- Nothing read from mail, calendar or the screen is ever written to `profile.md`
+  or the to-do list: the memory and to-dos servers are `clean_run_only`.
+- The screen is read only when the user presses the screen hotkey (or ticks the
+  box), by the helper, never by the model; a run carrying it starts tainted.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
 
 ### Reuse Before Creating, No Patch Fixes

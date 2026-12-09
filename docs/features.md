@@ -1,8 +1,9 @@
 # Groot: every feature
 
 Groot is a personal assistant for one person. You ask it about your calendar
-and mail by voice or by typing, it sets reminders, and it sends you briefings
-and alerts. It answers only through rules you own, runs on your own Mac (or a
+and mail by voice or by typing, it keeps your reminders and to-dos, remembers
+what you tell it about yourself, can look at your front window and fill a field
+for you when you ask, and it sends you briefings and alerts. It answers only through rules you own, runs on your own Mac (or a
 box you own), and never acts on anything that matters without asking you.
 
 Contents:
@@ -10,7 +11,7 @@ Contents:
 [macOS helper](#2-the-macos-helper) ·
 [Calendar](#3-calendar) ·
 [Mail](#4-mail-and-your-rulebook) ·
-[Reminders](#5-reminders) ·
+[Reminders and to-dos](#5-reminders-and-to-dos) ·
 [Holds](#6-calendar-holds) ·
 [Memory](#7-memory-profilemd) ·
 [Confirmations](#8-confirmations-writes-are-proposals) ·
@@ -36,6 +37,8 @@ Contents:
 | --- | --- |
 | **Voice questions** | Hold ⌥/ in the macOS helper, speak, let go. The answer is spoken back. |
 | **Typed questions** | ⌥⇧Space opens a box. The answer appears in a window. Or run `groot ask "..."` in a terminal. |
+| **Questions about your screen** | Hold ⌥⇧/ instead of ⌥/, or tick "Include the front window" in the typed box: the front window's text and a screenshot go with the question. Only when you ask. |
+| **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
 | **Plain-language dates** | "Tomorrow", "Thursday", "since this morning" are worked out from the current date, time and your time zone, which are sent with every question. |
 | **Never guesses** | The model must look things up with its tools. If the tools can't answer, it says so plainly. |
@@ -51,16 +54,25 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 
 | Feature | Description |
 | --- | --- |
-| **Hold to talk (⌥/)** | Listens only while you hold the keys. If another app owns ⌥/, it uses ⌃⌥/. The menu shows which one it got. Needs no Accessibility permission. |
+| **Hold to talk (⌥/)** | Listens only while you hold the keys. If another app owns ⌥/, it uses ⌃⌥/. The menu shows which one it got. |
+| **Talk about your screen (⌥⇧/)** | The same, and the front window is captured the moment you press: its text (password fields skipped) and a screenshot. |
+| **Shortcuts** | ⌥⇧T to-do list, ⌥⇧B buddy, Esc stops an answer. Any that another app owns gets ⌃ added; the menu shows the real keys. Hotkeys go through Carbon, so no other key you press is ever seen. |
 | **On-device speech recognition** | Apple's speech recognizer runs on your Mac. Your voice never leaves it; only the recognized text goes to Groot. It takes well under a second and a few MB of memory. |
 | **English and Hindi** | `GROOT_VOICE_LOCALE`: `en-IN` by default, `hi-IN` for Hindi (add Hindi under System Settings → Keyboard → Dictation → Languages first). The speech model downloads the first time it is used. |
 | **Sounds** | "Tink" when it starts listening, "Pop" when you let go, "Basso" on an error. |
-| **Status icon** | A waveform when idle, filled while listening, dots while working, an exclamation mark on an error. |
+| **Status icon** | A waveform when idle, filled while listening, dots while working, a speaker while speaking, an exclamation mark on an error, a stop sign when stopped. |
+| **The buddy (⌥⇧B)** | A small seedling (round body, two leaves, dot eyes) that sits by your cursor. It breathes when idle, lifts its leaves and pulses with your voice while listening, spins its leaves while thinking, talks while speaking, droops on an error and shrugs when stopped. Clicks pass through it and it never takes focus. Off until you turn it on; the choice is remembered. |
 | **Ignores accidental taps** | A hold shorter than 0.3 seconds is dropped silently. |
 | **"I didn't catch that"** | Said out loud when it heard nothing it could recognize. |
-| **Interrupt an answer** | Holding the keys again stops the answer being spoken and starts a new question. |
+| **Stop an answer (Esc)** | Esc stops the answer while it is being worked out or spoken, and skips any fill. Esc is claimed only while Groot is answering, so other apps keep it the rest of the time. Holding the talk keys again also stops it and starts a new question. |
 | **Spoken errors** | Problems are said out loud ("Groot could not answer…"), not hidden. |
-| **Typed question box (⌥⇧Space)** | For when you can't talk. |
+| **Typed question box (⌥⇧Space)** | For when you can't talk. "Include the front window" sends the window that was in front when you pressed the keys; it is read only if you tick it. |
+| **Fill the focused field** | When an answer comes with text to fill, the helper types it into the field you had focused when you pressed the hotkey: at the cursor, replacing any selection. It never presses Enter, Tab or any key, so you see it before anything is sent, and ⌘Z undoes it. |
+| **Fill safety** | Refused in terminals (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm) and password fields. Line breaks are kept only in multi-line fields, and never in code editors with built-in terminals (VS Code, Cursor, Zed, Xcode, JetBrains). If the field lost focus, the text is copied instead. Apps that refuse typed text get it through their own Edit > Paste item, and your clipboard is put back. |
+| **To-do list (⌥⇧T)** | A small panel with your open to-dos, overdue in red, each with a box to tick it off. Esc closes it. |
+| **Permissions** | The menu shows Accessibility (fill, window text) and Screen Recording (screenshot) as granted, or **Grant…**. Without them everything else still works. |
+| **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
+| **Fill self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks the fill rules above without any app. |
 | **Pending writes in the menu** | The menu bar shows how many writes are waiting. Each one is shown in full (tool, permission, every argument) with **Run**, **Reject** or **Later**. |
 | **"Only Groot could answer that"** | A menu item that flags the last answer as one your other assistants couldn't have given (counted in `groot stats`). |
 | **Starts everything** | At launch it starts the Groot service, and OCP when Groot uses it, unless they already run. Their status shows in the menu. |
@@ -99,18 +111,25 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **Hidden counts** | Answers can say how many messages each rule hid. |
 | **On/off** | `GROOT_MAIL_ENABLED` (on by default). |
 
-## 5. Reminders
+## 5. Reminders and to-dos
 
 | Feature | Description |
 | --- | --- |
 | **Set by asking** | "Remind me to call the bank tomorrow at 5" sets it straight away. No confirmation: reminders are Groot's own list on your Mac. |
+| **Repeating reminders** | "Every weekday at 9", "every day at 7", "every Monday and Thursday at 18:30", "every 30 minutes", "every 2 hours". Daily and weekly ones keep their time across daylight-saving changes. Intervals are at least 15 minutes. |
+| **A window for intervals** | "Every 2 hours from 9 to 6" fires only inside that window each day; a window can run past midnight. Without one, an interval fires around the clock. |
+| **Until** | "…until Friday" ends a repeating reminder after that day. Cancelling one ends the whole series. |
+| **Missed while asleep** | A repeat missed while the Mac slept fires once on wake, then carries on at its next time. |
+| **To-dos from what you say** | "I'll send Ariel the deck Friday" goes on your to-do list, with a due time only if you gave one. Only from your own words: refused in a conversation that read mail, calendar or your screen. |
+| **To-do nudges** | One nudge ("To-do: …", spoken on the Mac like reminders) when a to-do is due. Overdue ones stay at the top of the list. |
+| **Managing to-dos** | "What's on my list?", "I sent the deck" (done), "drop the deck one" (removed), or the ⌥⇧T panel, or `groot todos` and `groot todo-done <id>`. Done to-dos are deleted after `GROOT_RETENTION_DAYS`. |
 | **List and cancel** | "What reminders do I have?" and "Cancel that reminder" work the same way. |
 | **Limits** | Up to 200 characters, links removed. Not in the past, at most a year ahead, accurate to the minute. |
 | **Banner** | When due, a macOS notification titled "Reminder" (with the `macos` channel). |
 | **Chime and voice** | It also plays a chime and says "Reminder: …" aloud in your chosen voice. Turn speaking off with `GROOT_REMINDERS_ALOUD=false`. Only reminders are spoken, never mail. |
 | **On your phone** | With the Telegram or Discord channel, reminders arrive there instead. |
 | **Exactly once** | Each reminder is sent once. If sending fails, it is retried the next minute. |
-| **Checked every minute** | Needs `GROOT_SCHEDULER_ENABLED=true` and a notification channel. Empty checks leave nothing in the usage log. |
+| **Checked every minute** | Reminders and to-do nudges need `GROOT_SCHEDULER_ENABLED=true` and a notification channel. Empty checks leave nothing in the usage log. |
 | **Cleaned up** | Delivered reminders are deleted after `GROOT_RETENTION_DAYS`. |
 
 ## 6. Calendar holds
@@ -129,21 +148,22 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | Feature | Description |
 | --- | --- |
 | **Your profile** | `~/.groot/profile.md`: who you are, your people and your preferences. You write it; it is read on every question, briefing and triage. |
-| **"Remember that…"** | "Remember Ariel is my manager" proposes adding the fact under "Learned (approved by you)", dated. You confirm it. |
-| **Only from you** | It only remembers facts you state yourself, up to 300 characters, links removed. |
-| **Mail can never become memory** | Once a conversation has read mail or calendar content, saving to memory is refused outright, even with your approval. |
+| **Remembers as you talk** | When you state a lasting fact about yourself, your people, places, habits or preferences ("Ariel is my manager"), Groot saves it under "Learned", dated, and the answer says "Noted: …". No confirmation. |
+| **Forget and list** | "Forget that Ariel is my manager" removes the closest learned fact; "what do you remember about me?" lists them. What you wrote yourself in `profile.md` is never changed. |
+| **Only from you** | It only remembers facts you state yourself, up to 300 characters, links removed, never the same fact twice, at most 200 learned facts. |
+| **Others' text can never become memory** | Once a conversation has read mail, calendar or your screen, every memory tool is refused outright. |
 
 ## 8. Confirmations (writes are proposals)
 
 | Feature | Description |
 | --- | --- |
-| **Confirmed writes** | Anything that changes things other people can see, or what Groot knows (holds, memory), becomes a proposal. Nothing runs until you say so. |
+| **Confirmed writes** | Anything that changes things other people can see (holds) becomes a proposal. Nothing runs until you say so. |
 | **Shown in full** | Every proposal lists the tool, its permission level and every argument. |
 | **Run exactly as shown** | Confirming runs the stored call exactly; the model is not asked again. |
 | **Where to confirm** | The helper's menu (**Run** / **Reject**), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
 | **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). |
 | **Re-checked when you confirm** | It refuses if the tool has gone, its permission level has changed, or the proposal expired. Two confirmations at once can't both run. |
-| **Permission levels** | `read` and `private_write` (Groot's own local data, like reminders) run straight away. `reversible_write` and `irreversible_write` need confirmation. `physical` (devices) needs confirmation and is refused after reading other people's text. |
+| **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory) and `local_input` (text the helper types into your focused field, never submitted) run straight away. `reversible_write` and `irreversible_write` need confirmation. `physical` (devices) needs confirmation and is refused after reading other people's text. Memory and to-dos are also refused after reading other people's text. |
 
 ## 9. Briefings, alerts and other scheduled jobs
 
@@ -156,7 +176,7 @@ All need `GROOT_SCHEDULER_ENABLED=true`. Any job can be run now with
 | **Briefing is safe to write** | Groot gathers the data itself; the model that writes the text has no tools at all. |
 | **Briefing covers the gap** | Mail since the last briefing that was sent (or the last day). |
 | **Mail alerts** | Every `GROOT_ALERT_INTERVAL_MINUTES` (10; 0 turns it off): one notification per message an `alert` rule caught, sender and subject only, each message once. No model involved. |
-| **Reminders** | Checked every minute ([section 5](#5-reminders)). |
+| **Reminders** | Reminders and to-do nudges, checked every minute ([section 5](#5-reminders-and-to-dos)). |
 | **Nightly clean-up** | At 03:00, deletes old alert records and old proposals (after `GROOT_RETENTION_DAYS`). |
 | **Sleep-friendly** | A run missed while the Mac slept fires once on wake, not once per missed run. A failing job never stops the others. |
 
@@ -215,10 +235,12 @@ test.
 | `google-login` | Signs in to the assistant's Google account. |
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test notification. |
-| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it). |
+| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it; `--screen <file>`, `--fill` and `--json` are for the helper). |
 | `only-here` | Flags the last answer. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
+| `todos` | Lists your open to-dos (`--json` for the helper). |
+| `todo-done <id>` | Marks a to-do done. |
 | `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
 | `stats` | Weekly usage and the gate (`--weeks N`). |
 | `label-mail` / `eval-mail` | Label mail, then score triage. |
@@ -233,10 +255,12 @@ Local only, and every route except `/health` needs the bearer token from
 | Route | What it does |
 | --- | --- |
 | `GET /health` | Is the service up. |
-| `POST /events` | Ask a question (up to 4000 characters). Returns the answer and any proposals. |
+| `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture and `can_fill`. Returns the answer, any proposals and any `client_actions` (a fill). |
 | `POST /requests/{id}/only-here` | Flag an answer. |
 | `GET /actions` | Pending proposals. |
 | `POST /actions/{id}/confirm` · `/reject` | Decide one. |
+| `GET /todos` | Open to-dos. |
+| `POST /todos/{id}/done` | Mark one done. |
 | `POST /jobs/{job}/run` | Run a scheduled job now. |
 
 ## 16. Running it
@@ -258,13 +282,16 @@ readable only by you.
 | --- | --- |
 | `groot.db` | Usage log, pending proposals, alert records, briefing records. |
 | `reminders.db` | Your reminders. |
-| `profile.md` | Your memory. |
+| `todos.db` | Your to-dos. |
+| `profile.md` | Your memory: what you wrote, then what Groot learned. |
 | `rulebook.toml` | Your mail rules. |
 | `api-token`, `google-token.json` | Secrets. |
 | `mail-labels.jsonl`, `bakeoff-*.md` | Eval labels and bakeoff reports. |
 | `logs/serve.log` | Service output when the helper runs it. |
+| `tmp/` | A screen capture, for the moment between the helper writing it and `groot ask` reading it; deleted at once. |
 
-The usage log keeps counts and ids only: never questions, answers or mail.
+The usage log keeps counts and ids only: never questions, answers, mail,
+screen contents, fills, facts or to-dos (only whether a screen was sent).
 Mail-derived records and proposals are deleted after `GROOT_RETENTION_DAYS`
 (30).
 
@@ -274,7 +301,9 @@ Mail-derived records and proposals are deleted after `GROOT_RETENTION_DAYS`
 - **No outbound tools**: the model can't fetch websites, send messages or call webhooks. Only jobs notify, with fixed text to one recipient you chose.
 - **Rules before the model**: the model never calls Google directly. It asks the rules server, which returns only what passes your rules.
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
-- **Tainted conversations**: once a conversation reads mail or calendar content, memory writes and device actions are refused.
+- **Tainted conversations**: once a conversation reads mail, calendar or your screen, memory, to-dos and device actions are refused.
+- **The screen only when you ask**: the front window is captured only when you press ⌥⇧/ or tick the box, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
+- **Fills never submit**: typed at the cursor, no key pressed, terminals and password fields refused.
 - **Your voice stays on your Mac**: speech is recognized on the device.
 - **OCP locked down**: local only, Claude Code's own tools off, no cache, token kept out of process listings.
 - **Secrets never echoed**: errors from Telegram, Discord or Google never include tokens.
@@ -332,7 +361,7 @@ All in `.env` (see `.env.example`).
 ## 21. Not built (on purpose, or yet)
 
 - Drafting or sending mail (Groot never gets permission to send).
-- Controlling apps, the screen or devices.
+- Clicking, pressing keys, submitting or otherwise controlling apps (filling one field is the only action), and devices.
+- Looking at the screen on its own: always-on perception is out for good.
 - Web browsing or fetching links.
-- Repeating reminders and a to-do list.
 - Reconnecting a crashed tool server without restarting the service.

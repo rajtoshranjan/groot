@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from groot.config import Settings
 from groot.errors import LLMError
-from groot.llm.base import StopReason, ToolOutcome, ToolSpec, Usage
+from groot.llm.base import ImageInput, StopReason, ToolOutcome, ToolSpec, Usage
 from groot.llm.openai_compatible import OpenAICompatibleProvider
 from groot.llm.registry import build_provider
 
@@ -195,3 +195,17 @@ def test_plain_http_only_to_this_machine(tmp_path: Path, url: str, ok: bool) -> 
     else:
         with pytest.raises(ValidationError, match="compat_base_url"):
             settings_for(tmp_path, compat_base_url=url)
+
+
+async def test_a_screenshot_is_an_image_url_part(tmp_path: Path) -> None:
+    sent: list[dict[str, Any]] = []
+    reply = completion({"role": "assistant", "content": "A login page."})
+    llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent).open_session(
+        system="s", tools=[]
+    )
+    llm.add_user_text("what is this?", ImageInput("image/png", "AAAA"))
+    await llm.complete()
+    assert sent[0]["body"]["messages"][1]["content"] == [
+        {"type": "text", "text": "what is this?"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+    ]

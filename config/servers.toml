@@ -6,9 +6,11 @@
 #   command = "x", args = [...]    any stdio MCP server
 #   url = "https://..."            a Streamable HTTP MCP server
 #
-# permission: read | private_write | reversible_write | irreversible_write | physical
+# permission: read | private_write | local_input | reversible_write | irreversible_write | physical
 #   Set here, never by the server. Override per tool with tool_permissions.
 #   private_write: changes only Groot's own local data, undone with one call;
+#   runs without asking.
+#   local_input: text the helper types into your focused field, never submitted;
 #   runs without asking. Anything above becomes a proposal you confirm first.
 # untrusted_content: true when results can carry text other people wrote.
 # clean_run_only: tools refused outright once a run has read untrusted content.
@@ -25,8 +27,11 @@ tool_permissions = { create_hold = "reversible_write", remove_hold = "reversible
 
 [servers.memory]
 module = "groot.servers.memory"
-permission = "reversible_write"
+# Facts you state are saved straight away and named in the answer, but only in
+# a run that never read text other people wrote (mail, invites, the screen).
+permission = "private_write"
 clean_run_only = true
+tool_permissions = { list_memories = "read" }
 
 [servers.reminders]
 module = "groot.servers.reminders"
@@ -34,3 +39,19 @@ permission = "read"
 # Reminders are Groot's own list: setting or cancelling one needs no confirmation.
 tool_permissions = { create_reminder = "private_write", cancel_reminder = "private_write", mark_delivered = "private_write" }
 internal_tools = ["due_reminders", "mark_delivered"]
+
+[servers.todos]
+module = "groot.servers.todos"
+permission = "read"
+# To-dos come only from the user's own words: refused once a run has read
+# text other people wrote (mail, invites, the screen).
+clean_run_only = true
+tool_permissions = { add_todo = "private_write", complete_todo = "private_write", remove_todo = "private_write", mark_nudged = "private_write" }
+internal_tools = ["due_todos", "mark_nudged"]
+
+[servers.desk]
+module = "groot.servers.desk"
+# The helper types the text into the field you had focused. It never submits
+# or presses a key, refuses terminals and password fields, and is offered to
+# the model only when the client can fill.
+permission = "local_input"

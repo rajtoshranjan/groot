@@ -20,6 +20,8 @@ class RequestRecord:
     tools_called: list[str]
     usage: Usage
     latency_ms: int
+    # Whether the question carried the user's screen. Never its contents.
+    screen: bool = False
 
 
 TIMER_CLIENT = "timer"
@@ -48,8 +50,8 @@ class RequestLog:
                 INSERT INTO request_log (
                     id, created_at, client, event_type, provider, model, outcome,
                     tools_called, input_tokens, output_tokens, cache_read_tokens,
-                    cache_write_tokens, latency_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    cache_write_tokens, latency_ms, screen
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.id,
@@ -65,6 +67,7 @@ class RequestLog:
                     record.usage.cache_read_tokens,
                     record.usage.cache_write_tokens,
                     record.latency_ms,
+                    int(record.screen),
                 ),
             )
 

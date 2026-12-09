@@ -14,6 +14,10 @@ class PermissionLevel(StrEnum):
     # reaches no outside system, and one call undoes it (a reminder). Runs
     # without asking, like a read.
     PRIVATE_WRITE = "private_write"
+    # Typed by the client into the field the user had focused on their Mac.
+    # Never submits, never presses a key, so the user sees it before sending.
+    # Runs without asking, even after untrusted content (the user's decision).
+    LOCAL_INPUT = "local_input"
     REVERSIBLE_WRITE = "reversible_write"
     IRREVERSIBLE_WRITE = "irreversible_write"
     PHYSICAL = "physical"
@@ -40,7 +44,7 @@ def decide(level: PermissionLevel, run: RunState, *, clean_run_only: bool = Fals
     """
     if run.read_untrusted and (clean_run_only or level is PermissionLevel.PHYSICAL):
         return Decision.DENY
-    if level in (PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE):
+    if level in (PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE, PermissionLevel.LOCAL_INPUT):
         return Decision.ALLOW
     # Writes others can see or that change what Groot knows, and every
     # physical action, need the user's confirmation.

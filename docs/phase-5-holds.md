@@ -36,13 +36,13 @@ executed: {"created": {...}}
 - A run that read mail may still propose a hold (mail is often why you want one), but never runs it unconfirmed.
 - `groot actions` lists everything pending; the helper's menu bar menu shows each one in full, with Run and Reject.
 
-## Memory proposals
+## Memory
 
-The same flow lets Groot add to your profile: say "remember that Ariel is my
-manager", and it proposes `memory__remember`, which you confirm. It's refused
-outright in any run that read mail or calendar invites, so nothing other
-people wrote can become memory. Facts land under "Learned (approved by you)"
-in `profile.md`, where you can edit or delete them.
+Memory no longer uses this flow (changed Dec 9 2026): say "Ariel is my
+manager" and Groot saves it straight away and says "Noted: …". It's still
+refused outright in any run that read mail, calendar invites or your screen,
+so nothing other people wrote can become memory. Facts land under "Learned" in
+`profile.md`, where you can edit or delete them, or say "forget that…".
 
 ## Not here: mail drafts
 

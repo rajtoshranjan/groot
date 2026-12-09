@@ -1,5 +1,8 @@
 import asyncio
+import json
+import sqlite3
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -13,6 +16,8 @@ from groot.notify.base import NullNotifier
 from groot.notify.macos import MacNotifier
 from groot.servers.reminders.server import build_server
 from groot.servers.reminders.store import ReminderStore
+from groot.servers.todos.server import build_server as build_todos_server
+from groot.servers.todos.store import TodoStore
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.tools.hub import ToolHub
@@ -24,8 +29,16 @@ pytestmark = pytest.mark.anyio
 RETENTION = timedelta(days=30)
 
 
-def hub_over(store: ReminderStore) -> ToolHub:
-    return ToolHub([(shipped_spec("reminders"), build_server(store, tz=IST, retention=RETENTION))])
+def hub_over(store: ReminderStore, todos: TodoStore | None = None) -> ToolHub:
+    return ToolHub(
+        [
+            (shipped_spec("reminders"), build_server(store, tz=IST, retention=RETENTION)),
+            (
+                shipped_spec("todos"),
+                build_todos_server(todos or TodoStore(None), tz=IST, retention=RETENTION),
+            ),
+        ]
+    )
 
 
 def local(moment: datetime) -> str:
@@ -34,7 +47,7 @@ def local(moment: datetime) -> str:
 
 async def test_model_sees_only_create_list_cancel_which_run_without_asking() -> None:
     async with hub_over(ReminderStore(None)) as hub:
-        offered = {spec.name for spec in hub.specs()}
+        offered = {spec.name for spec in hub.specs() if spec.name.startswith("reminders__")}
         assert offered == {
             "reminders__create_reminder",
             "reminders__list_reminders",
@@ -119,7 +132,7 @@ async def test_due_reminders_are_sent_once() -> None:
         second = await job.run(now)
 
     assert notifier.sent == [("Reminder", "call the bank")]
-    assert not first.quiet and first.summary == "1 reminder(s) sent."
+    assert not first.quiet and first.summary == "1 reminder(s), 0 to-do(s) sent."
     assert second.quiet  # nothing due: no log row
     assert [r.text for r in store.upcoming()] == ["later"]
     assert due.id not in {r.id for r in store.due(now)}
@@ -234,3 +247,104 @@ async def test_due_reminders_are_read_aloud_unless_turned_off(aloud: bool) -> No
         await ReminderJob(hub=hub, notifier=notifier, aloud=aloud).run(now)
     assert notifier.sent == [("Reminder", "stretch")]
     assert notifier.spoken == (["Reminder: stretch"] if aloud else [])
+
+
+async def create(hub: ToolHub, **arguments: object) -> dict[str, Any]:
+    tool = hub.get("reminders__create_reminder")
+    assert tool is not None
+    result = await hub.call(tool, dict(arguments))
+    assert not result.is_error, result.content
+    created: dict[str, Any] = json.loads(result.content)["created"]
+    return created
+
+
+async def test_a_repeating_reminder_says_how_it_repeats() -> None:
+    at = (datetime.now(IST) + timedelta(days=1)).replace(hour=9, minute=0)
+    async with hub_over(ReminderStore(None)) as hub:
+        await create(hub, text="stand up", at=local(at), repeat="weekdays")
+        (listed,) = (await hub.read_json("reminders__list_reminders", {}))["reminders"]
+    assert listed["repeats"] == "every weekday at 09:00"
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"repeat": "fortnightly"},
+        {"repeat": "every:5m"},
+        {"between": "09:00-18:00"},
+        {"repeat": "daily", "between": "09:00-18:00"},
+        {"repeat": "daily", "until": "2020-01-01"},
+    ],
+)
+async def test_bad_repeats_are_refused(extra: dict[str, str]) -> None:
+    store = ReminderStore(None)
+    async with hub_over(store) as hub:
+        tool = hub.get("reminders__create_reminder")
+        assert tool is not None
+        at = local(datetime.now(IST) + timedelta(hours=1))
+        assert (await hub.call(tool, {"text": "x", "at": at, **extra})).is_error
+    assert store.upcoming() == []
+
+
+async def test_a_delivered_repeat_moves_to_its_next_time() -> None:
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    first = store.add("drink water", now - timedelta(minutes=1), now, repeat="every:2h")
+    async with hub_over(store) as hub:
+        await hub.call_internal_json("reminders__mark_delivered", {"reminder_ids": [first.id]})
+    (moved,) = store.upcoming()
+    assert moved.id == first.id
+    assert moved.due_at == first.due_at + timedelta(hours=2)
+
+
+async def test_a_repeat_ends_after_its_last_day() -> None:
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    first = store.add("stretch", now - timedelta(minutes=1), now, repeat="daily", until=now.date())
+    async with hub_over(store) as hub:
+        await hub.call_internal_json("reminders__mark_delivered", {"reminder_ids": [first.id]})
+    assert store.upcoming() == []
+
+
+async def test_cancel_ends_a_series() -> None:
+    store = ReminderStore(None)
+    async with hub_over(store) as hub:
+        created = await create(
+            hub, text="stretch", at=local(datetime.now(IST) + timedelta(hours=1)), repeat="daily"
+        )
+        cancel = hub.get("reminders__cancel_reminder")
+        assert cancel is not None
+        assert not (await hub.call(cancel, {"reminder_id": created["id"]})).is_error
+    assert store.upcoming() == []
+
+
+def test_an_old_database_is_migrated(tmp_path: Path) -> None:
+    path = tmp_path / "reminders.db"
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE reminders (id TEXT PRIMARY KEY, text TEXT NOT NULL, due_at TEXT NOT NULL,"
+            " created_at TEXT NOT NULL, delivered_at TEXT)"
+        )
+        conn.execute(
+            "INSERT INTO reminders VALUES ('abc', 'old one', '2030-01-01T00:00:00+00:00',"
+            " '2026-01-01T00:00:00+00:00', NULL)"
+        )
+    conn.close()
+    (kept,) = ReminderStore(path).upcoming()
+    assert (kept.text, kept.repeat, kept.first_at) == ("old one", None, kept.due_at)
+
+
+async def test_due_todos_are_nudged_once() -> None:
+    todos = TodoStore(None)
+    now = datetime.now(IST)
+    todos.add("send Ariel the deck", now - timedelta(minutes=1), now - timedelta(hours=1))
+    todos.add("someday", None, now)
+    notifier = RecordingNotifier()
+    async with hub_over(ReminderStore(None), todos) as hub:
+        first = await ReminderJob(hub=hub, notifier=notifier, aloud=False).run(now)
+        second = await ReminderJob(hub=hub, notifier=notifier, aloud=False).run(now)
+    assert notifier.sent == [("To-do", "send Ariel the deck")]
+    assert first.summary == "0 reminder(s), 1 to-do(s) sent."
+    assert "todos__mark_nudged" in first.tools_called
+    assert second.quiet
+    assert [t.text for t in todos.open()] == ["send Ariel the deck", "someday"]

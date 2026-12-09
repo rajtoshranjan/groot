@@ -22,6 +22,7 @@ from groot.config import Settings
 from groot.errors import ConfigError, LLMError
 from groot.llm.base import (
     BaseLLMProvider,
+    ImageInput,
     LLMSession,
     ModelTurn,
     StopReason,
@@ -127,8 +128,19 @@ class OpenAISession(LLMSession):
         self._pending: ResponseInputParam = []
         self._previous_id: str | None = None
 
-    def add_user_text(self, text: str) -> None:
-        self._pending.append({"role": "user", "content": text})
+    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
+        if image is None:
+            self._pending.append({"role": "user", "content": text})
+            return
+        self._pending.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_text", "text": text},
+                    {"type": "input_image", "image_url": image.data_url, "detail": "auto"},
+                ],
+            }
+        )
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         for outcome in outcomes:

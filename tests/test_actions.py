@@ -134,7 +134,7 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
             request_id="r1",
             tool="memory__remember",
             arguments={"fact": "x"},
-            permission=PermissionLevel.REVERSIBLE_WRITE,
+            permission=PermissionLevel.PRIVATE_WRITE,
             tainted=True,
             now=datetime.now(IST),
         )
@@ -143,7 +143,7 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
     assert not profile.exists()
 
 
-async def test_memory_from_a_clean_run_lands_in_the_profile(
+async def test_memory_from_a_clean_run_is_saved_straight_away(
     settings: Settings, tmp_path: Path
 ) -> None:
     profile = tmp_path / "profile.md"
@@ -153,15 +153,14 @@ async def test_memory_from_a_clean_run_lands_in_the_profile(
             settings,
             [
                 tool_turn(("memory__remember", {"fact": "Ariel is my  manager"})),
-                text_turn("ok"),
+                text_turn("Noted: Ariel is your manager."),
             ],
         )
         run = await AgentLoop(provider, hub, store, max_rounds=4).run(
-            "remember Ariel is my manager", now=datetime.now(IST), profile="", request_id="r1"
+            "Ariel is my manager", now=datetime.now(IST), profile="", request_id="r1"
         )
-        (proposal,) = run.proposals
-        assert "## Learned" not in profile.read_text()
-        await ActionExecutor(hub, store, ttl=TTL).confirm(proposal.id, datetime.now(IST))
+    assert run.proposals == []
+    assert provider.outcomes[0].content == "Noted: Ariel is my manager"
     text = profile.read_text()
     assert "- Name: Raj" in text
-    assert "## Learned (approved by you)\n- Ariel is my manager (added " in text
+    assert "## Learned\n- Ariel is my manager (added " in text

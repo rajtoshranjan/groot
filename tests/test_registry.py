@@ -16,8 +16,9 @@ def write(tmp_path: Path, body: str) -> Path:
 
 
 def test_shipped_registry_loads() -> None:
-    rules, memory, reminders = load_servers(REPO_ROOT / "config" / "servers.toml")
-    assert rules.name == "rules"
+    specs = {s.name: s for s in load_servers(REPO_ROOT / "config" / "servers.toml")}
+    assert set(specs) == {"rules", "memory", "reminders", "todos", "desk"}
+    rules, memory, reminders = specs["rules"], specs["memory"], specs["reminders"]
     assert rules.permission is PermissionLevel.READ
     assert rules.untrusted_content
     assert rules.stdio_command() == (sys.executable, ["-m", "groot.servers.rules"])
@@ -25,13 +26,22 @@ def test_shipped_registry_loads() -> None:
     assert rules.permission_for("create_hold") is PermissionLevel.REVERSIBLE_WRITE
     assert rules.permission_for("remove_hold") is PermissionLevel.REVERSIBLE_WRITE
     assert set(rules.internal_tools) == {"mail_scan", "mail_lookup"}
-    # Memory is a write, and never allowed after reading mail or calendar.
-    assert memory.permission is PermissionLevel.REVERSIBLE_WRITE
+    # Memory saves itself, but never after reading text other people wrote.
+    assert memory.permission_for("remember") is PermissionLevel.PRIVATE_WRITE
+    assert memory.permission_for("forget") is PermissionLevel.PRIVATE_WRITE
     assert memory.clean_run_only
     # Reminders are Groot's own list: no confirmation; delivery is Groot's own job.
     assert reminders.permission_for("create_reminder") is PermissionLevel.PRIVATE_WRITE
     assert reminders.permission_for("cancel_reminder") is PermissionLevel.PRIVATE_WRITE
     assert set(reminders.internal_tools) == {"due_reminders", "mark_delivered"}
+    assert not reminders.clean_run_only
+    # To-dos come only from the user's own words.
+    todos = specs["todos"]
+    assert todos.clean_run_only
+    assert todos.permission_for("add_todo") is PermissionLevel.PRIVATE_WRITE
+    assert set(todos.internal_tools) == {"due_todos", "mark_nudged"}
+    # Filling a field is done by the client and never submits.
+    assert specs["desk"].permission is PermissionLevel.LOCAL_INPUT
 
 
 def test_tool_permission_overrides_server_default(tmp_path: Path) -> None:

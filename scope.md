@@ -107,6 +107,23 @@ Each gate can stop the project before the next spend; Gate 2 is the real test, a
 
 Targets are starting points; tune them after the first week of each phase.
 
+## Changes, Dec 9 2026
+
+The user changed five rules to get everyday conveniences
+(`docs/superpowers/specs/2026-12-09-assistant-features-design.md`):
+
+- **Memory saves itself.** Facts the user states are saved straight away and
+  named in the answer ("Noted: …"); "forget that" undoes one. Still refused in
+  any conversation that read mail, calendar or the screen.
+- **To-dos come from what the user says**, without asking, under the same rule.
+- **The screen, only when asked.** A hotkey sends the front window's text and a
+  screenshot with the question. Groot never looks on its own; always-on
+  perception stays out for good. Screen content is treated like mail.
+- **Filling a field.** Groot may type an answer into the field the user had
+  focused, without asking. It never submits or presses a key, and refuses
+  terminals and password fields.
+- **The helper holds Accessibility and Screen Recording**, for those two only.
+
 ## Out of scope
 
 Four items are out for good; the rest wait for a named trigger.

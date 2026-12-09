@@ -13,18 +13,21 @@ hold ⌥ /  →  "tink"  →  "am I free Thursday 3 to 5?"  →  let go: "pop"  
 
 ## Set it up
 
-The helper is a menu bar app built from `clients/macos/Groot.swift`. It needs
+The helper is a menu bar app built from `clients/macos/Sources/`. It needs
 macOS 26 and the command line tools for `swiftc`:
 
 ```sh
 xcode-select --install          # once, if `swiftc` is missing
+clients/macos/make-cert.sh      # once: the "Groot Local" signing certificate
 clients/macos/build.sh          # builds clients/macos/build/Groot.app
 open clients/macos/build/Groot.app
 ```
 
 The first time you hold ⌥/, macOS asks whether Groot may use the
-microphone: allow it. Each rebuild is a new ad-hoc signed app, so macOS asks
-again after a rebuild. Turn on **Open at Login** in its menu to start it with
+microphone: allow it. For screen questions (⌥⇧/) and fills, grant
+Accessibility and Screen Recording from the helper's menu. Builds signed with
+the "Groot Local" certificate keep these permissions; without it each rebuild
+is a new ad-hoc signed app and macOS asks again. Turn on **Open at Login** in its menu to start it with
 your Mac.
 
 The helper starts the Groot service and, when Groot reaches Claude through

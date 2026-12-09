@@ -18,7 +18,9 @@ those.
                                                                         │       │
                                                                         │       ▼  integrations/google/ ──MCP──▶ Google Calendar, Gmail
                                                                         ├──▶ servers/memory/  → profile.md
-                                                                        └──▶ servers/reminders/ → reminders.db
+                                                                        ├──▶ servers/reminders/ → reminders.db
+                                                                        ├──▶ servers/todos/  → todos.db
+                                                                        └──▶ servers/desk/   (fill text, typed by the helper)
 ```
 
 ## Packages and what they own
@@ -35,7 +37,7 @@ those.
 | `agent/` | The loop, prompts, mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, gates, evals | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`), each runnable as `python -m` | domain, integrations |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `desk`), each runnable as `python -m` | domain, integrations |
 | `voice/` | Speaking answers aloud with `say` for `groot ask --speak`; recognition lives in the helper | config, errors |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
 | `api/` | HTTP routes and bearer auth | core, bootstrap |
@@ -53,6 +55,22 @@ loop never imports a server or an integration.
 4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.
 5. The rules server queries its source (fixture or Google), maps results to narrow domain models (no descriptions, bodies or links), applies your rulebook and returns what passes.
 6. The answer comes back as plain text, with any proposals listed in full. The request is logged with tools, tokens and latency, never the question or answer.
+
+## Screen and fill, end to end
+
+1. Holding ⌥⇧/ makes the helper note the focused field and capture the front
+   window: its text through Accessibility (password fields skipped) and a
+   screenshot through ScreenCaptureKit, into a file only the user can read.
+2. It runs `groot ask --screen <file> --fill --json`. The CLI reads the file,
+   deletes it and posts `screen` and `can_fill` with the question.
+3. The loop starts the run tainted (`RunState(read_untrusted=True)`): memory and
+   to-dos are refused. The screenshot goes to the model as an image and the text
+   in an escaped `<screen>` block.
+4. A `local_input` tool (`desk__fill_field`) runs without asking, only when
+   `can_fill` is set. Its cleaned text comes back in `EventResult.client_actions`.
+5. The CLI prints the result as one line before speaking; the helper types the
+   fill into the noted field, at the cursor, without pressing any key. It
+   refuses terminals and password fields (`FillRules` in the helper).
 
 ## A timer, end to end (Phase 4)
 
@@ -116,7 +134,9 @@ Never edit one that has shipped.
 | Loopback only, bearer token | `config.py` (`_loopback_only`), `api/auth.py` |
 | Permission levels enforced before every call | `domain/permissions.py`, `agent/loop.py` |
 | Writes become proposals; confirmed actions run exactly as stored | `storage/actions.py`, `core/actions.py` |
-| Memory and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |
+| Memory, to-dos and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |
+| A run carrying the screen starts tainted; screen text cannot close its block | `agent/loop.py`, `agent/prompt.py` (`build_user_turn`) |
+| Fills offered only to clients that can type, one per answer, never submitted | `local_input` in `domain/permissions.py`, `agent/loop.py`, `clients/macos/Sources/Fill.swift` |
 | No raw fields reach the model | `domain/calendar.py`, `domain/mail.py` (`for_model`), `domain/text.py` |
 | Safety rules drop OTPs and resets before your rules run | `servers/rules/rulebook/mail.py` (`SENSITIVE_SUBJECT`) |
 | Read-only Google scopes; `calendar.events` only with holds on | `integrations/google/oauth.py` (`required_scopes`) |

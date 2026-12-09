@@ -15,15 +15,26 @@ from groot.config import Settings
 from groot.core.actions import ActionExecutor
 from groot.core.handler import EventHandler
 from groot.core.jobs.base import JobResult
+from groot.core.todos import TodoList
 from groot.domain.permissions import PermissionLevel
 from groot.errors import LLMError
 from groot.llm.base import LLMSession, ModelTurn
+from groot.servers.desk.server import build_server as build_desk_server
+from groot.servers.todos.server import build_server as build_todos_server
+from groot.servers.todos.store import TodoStore
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.request_log import RequestLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ServerSpec
-from tests.conftest import ScriptedProvider, ScriptedSession, text_turn, tool_turn
+from tests.conftest import (
+    IST,
+    ScriptedProvider,
+    ScriptedSession,
+    shipped_spec,
+    text_turn,
+    tool_turn,
+)
 
 
 class FailingSession(ScriptedSession):
@@ -72,12 +83,19 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             command="x",
             tool_permissions={"set_alarm": PermissionLevel.REVERSIBLE_WRITE},
         )
-        async with ToolHub([(spec, clock_server())]) as hub:
+        todos = build_todos_server(TodoStore(None), tz=IST, retention=timedelta(days=30))
+        servers = [
+            (spec, clock_server()),
+            (shipped_spec("todos"), todos),
+            (shipped_spec("desk"), build_desk_server()),
+        ]
+        async with ToolHub(servers) as hub:
             agent = AgentLoop(provider, hub, store, max_rounds=4)
             yield Services(
                 handler=EventHandler(s, agent, log, {"morning_briefing": EchoJob()}),
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
+                todos=TodoList(hub),
             )
 
     create_token(settings.api_token_path)
@@ -209,3 +227,39 @@ def test_job_runs_on_demand_and_is_logged(client: TestClient, settings: Settings
     assert (row["client"], row["event_type"]) == ("timer", "timer:morning_briefing")
     unknown = client.post("/jobs/nope/run", headers=auth(settings))
     assert unknown.status_code == 422
+
+
+def test_todos_can_be_listed_and_ticked_off(settings: Settings) -> None:
+    provider = ScriptedProvider(
+        settings,
+        [tool_turn(("todos__add_todo", {"text": "send Ariel the deck"})), text_turn("Added.")],
+    )
+    with build_client(settings, provider) as client:
+        client.post("/events", json={"text": "I'll send Ariel the deck"}, headers=auth(settings))
+        (todo,) = client.get("/todos", headers=auth(settings)).json()
+        assert (todo["text"], todo["due"], todo["overdue"]) == ("send Ariel the deck", None, False)
+
+        done = client.post(f"/todos/{todo['id']}/done", headers=auth(settings))
+        assert done.status_code == 204
+        assert client.get("/todos", headers=auth(settings)).json() == []
+        again = client.post(f"/todos/{todo['id']}/done", headers=auth(settings))
+        assert again.status_code == 404
+        assert client.get("/todos").status_code == 401
+
+
+def test_a_fill_comes_back_and_the_log_keeps_only_a_screen_flag(settings: Settings) -> None:
+    provider = ScriptedProvider(
+        settings, [tool_turn(("desk__fill_field", {"text": "Thu 10-12"})), text_turn("Filled.")]
+    )
+    screen = {"app": "Mail", "title": "Re: slots", "text": "When are you free Thursday?"}
+    with build_client(settings, provider) as client:
+        body = client.post(
+            "/events",
+            json={"text": "fill my Thursday slots", "screen": screen, "can_fill": True},
+            headers=auth(settings),
+        ).json()
+    assert body["client_actions"] == [{"kind": "fill", "text": "Thu 10-12"}]
+    row = connect(settings.db_path).execute("SELECT * FROM request_log").fetchone()
+    assert row["screen"] == 1
+    stored = [str(v) for v in tuple(row)]
+    assert not any("Thursday" in v or "Thu 10-12" in v for v in stored)

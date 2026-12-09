@@ -10,7 +10,7 @@ import pytest
 from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.anthropic import FALLBACK_BETA, AnthropicProvider, AnthropicSession
-from groot.llm.base import StopReason, ToolOutcome, Usage
+from groot.llm.base import ImageInput, StopReason, ToolOutcome, Usage
 
 pytestmark = pytest.mark.anyio
 
@@ -141,3 +141,15 @@ async def test_broken_profile(
     no_credentials.setenv("ANTHROPIC_PROFILE", "work")
     with pytest.raises(LLMError, match="unusable"):
         await bare_session(settings).complete()
+
+
+async def test_a_screenshot_goes_before_the_question(settings: Settings) -> None:
+    sent: list[dict[str, Any]] = []
+    reply = message([{"type": "text", "text": "A login page."}], "end_turn")
+    llm = session(settings, [httpx2.Response(200, json=reply)], sent)
+    llm.add_user_text("what is this?", ImageInput("image/jpeg", "AAAA"))
+    await llm.complete()
+    assert sent[0]["body"]["messages"][0]["content"] == [
+        {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AAAA"}},
+        {"type": "text", "text": "what is this?"},
+    ]

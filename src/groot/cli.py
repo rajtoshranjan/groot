@@ -22,6 +22,7 @@ from pydantic import ValidationError
 from groot.api.auth import create_token, read_token
 from groot.config import LOOPBACK_HOSTS, REPO_ROOT, Settings
 from groot.core.events import JobName
+from groot.domain.screen import ScreenCapture
 from groot.errors import ConfigError, GrootError
 from groot.memory.profile import PROFILE_TEMPLATE
 
@@ -102,7 +103,14 @@ def cmd_notify_test(settings: Settings, _: argparse.Namespace) -> None:
 
 
 def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
-    answer, proposals = _ask(settings, args.question, client=args.client)
+    event: dict[str, object] = {
+        "text": args.question,
+        "client": args.client,
+        "can_fill": args.fill,
+    }
+    if args.screen:
+        event["screen"] = _take_screen(args.screen)
+    answer, proposals = _ask(settings, event, as_json=args.json)
     if args.speak:
         from groot.voice.speaker import speak
 
@@ -126,6 +134,7 @@ def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
                 "start_service": not settings.service_url,
                 "ocp_health_url": _ocp_health_url(settings),
                 "log_dir": str(settings.data_dir / "logs"),
+                "tmp_dir": str(settings.data_dir / "tmp"),
             }
         )
     )
@@ -139,12 +148,30 @@ def _ocp_health_url(settings: Settings) -> str | None:
     return f"{url.scheme}://{url.netloc}/health"
 
 
-def _ask(settings: Settings, text: str, *, client: str) -> tuple[str, list[dict[str, Any]]]:
-    body = _request(settings, "POST", "/events", {"text": text, "client": client})
+def _take_screen(path: Path) -> dict[str, Any]:
+    """Read the helper's capture of the front window, then delete it at once."""
+    try:
+        return ScreenCapture.model_validate_json(path.read_bytes()).model_dump()
+    except OSError as exc:
+        raise GrootError(f"cannot read the screen capture: {exc.strerror}") from None
+    except ValidationError as exc:
+        raise GrootError(f"the screen capture is not valid: {exc.error_count()} error(s)") from None
+    finally:
+        path.unlink(missing_ok=True)
+
+
+def _ask(
+    settings: Settings, event: dict[str, object], *, as_json: bool = False
+) -> tuple[str, list[dict[str, Any]]]:
+    body = _request(settings, "POST", "/events", event)
     settings.last_request_path.write_text(body["request_id"])
     answer: str = body["answer"]
-    print(answer)
     proposals: list[dict[str, Any]] = body.get("proposals", [])
+    if as_json:
+        # One line, flushed before any speaking, so the helper can fill at once.
+        print(json.dumps(body), flush=True)
+        return answer, proposals
+    print(answer)
     for proposal in proposals:
         print()
         _print_proposal(proposal)
@@ -190,6 +217,25 @@ def cmd_confirm(settings: Settings, args: argparse.Namespace) -> None:
 def cmd_reject(settings: Settings, args: argparse.Namespace) -> None:
     outcome = _request(settings, "POST", f"/actions/{args.action_id}/reject")
     print(f"{outcome['status']}.")
+
+
+def cmd_todos(settings: Settings, args: argparse.Namespace) -> None:
+    todos: list[dict[str, Any]] = _request(settings, "GET", "/todos")
+    if args.json:
+        print(json.dumps(todos))
+        return
+    if not todos:
+        print("Nothing on your list.")
+    for todo in todos:
+        due = (
+            f"  (due {todo['due']}{', overdue' if todo['overdue'] else ''})" if todo["due"] else ""
+        )
+        print(f"[{todo['id']}] {todo['text']}{due}")
+
+
+def cmd_todo_done(settings: Settings, args: argparse.Namespace) -> None:
+    _request(settings, "POST", f"/todos/{args.todo_id}/done")
+    print("Done.")
 
 
 def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
@@ -326,7 +372,7 @@ def _print_proposal(proposal: dict[str, Any]) -> None:
 
 
 def _request(
-    settings: Settings, method: str, path: str, payload: dict[str, str] | None = None
+    settings: Settings, method: str, path: str, payload: dict[str, object] | None = None
 ) -> Any:
     token = read_token(settings.api_token_path)
     try:
@@ -360,6 +406,11 @@ def _parser() -> argparse.ArgumentParser:
     ask.add_argument("question")
     ask.add_argument("--client", default="cli", help="who is asking, for the request log")
     ask.add_argument("--speak", action="store_true", help="also say the answer aloud (macOS)")
+    ask.add_argument(
+        "--screen", type=Path, help="a front-window capture from the helper (deleted after reading)"
+    )
+    ask.add_argument("--fill", action="store_true", help="the client can type into a field")
+    ask.add_argument("--json", action="store_true", help="print the full result as one JSON line")
     sub.add_parser("only-here", help="flag the last answer as one nothing else could give")
     actions = sub.add_parser("actions", help="list writes waiting for your confirmation")
     actions.add_argument("--json", action="store_true", help="machine-readable, for the helper")
@@ -369,6 +420,10 @@ def _parser() -> argparse.ArgumentParser:
     confirm.add_argument("--yes", action="store_true", help="skip the y/N prompt")
     reject = sub.add_parser("reject", help="drop a pending write")
     reject.add_argument("action_id")
+    todos = sub.add_parser("todos", help="list your open to-dos")
+    todos.add_argument("--json", action="store_true", help="machine-readable, for the helper")
+    todo_done = sub.add_parser("todo-done", help="mark a to-do done")
+    todo_done.add_argument("todo_id")
     run_job = sub.add_parser("run-job", help="run a scheduled job now")
     run_job.add_argument("job", choices=JOBS)
 
@@ -395,6 +450,8 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "actions": cmd_actions,
     "confirm": cmd_confirm,
     "reject": cmd_reject,
+    "todos": cmd_todos,
+    "todo-done": cmd_todo_done,
     "run-job": cmd_run_job,
     "stats": cmd_stats,
     "label-mail": cmd_label_mail,

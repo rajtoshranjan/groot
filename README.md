@@ -77,15 +77,28 @@ once; it stays in this folder:
 
 ```sh
 xcode-select --install          # if `swiftc` is missing
+clients/macos/make-cert.sh      # once: a local signing certificate, so permissions survive rebuilds
 clients/macos/build.sh
 open clients/macos/build/Groot.app
 ```
 
 - **Hold ⌥/** (Option and the slash key), speak, let go: the answer is spoken. Speech is recognized
-  by Apple, on this Mac. If another app owns ⌥/ it uses ⌃⌥/.
-- **⌥⇧Space** opens a box for a typed question; the answer shows in a window.
-- The menu bar icon lists writes waiting for you (holds, memory), each shown
-  in full with **Run** and **Reject**, plus **Open at Login**.
+  by Apple, on this Mac.
+- **Hold ⌥⇧/** to send your front window along (its text and a screenshot):
+  "what does this error mean?", "reply to this with my Thursday slots".
+- **"Fill this with…"** types the answer into the field you had focused when
+  you pressed the hotkey. It never presses Enter or submits, and refuses
+  terminals and password fields.
+- **⌥⇧Space** opens a box for a typed question (tick "Include the front
+  window" to send it); the answer shows in a window.
+- **⌥⇧T** shows your to-do list; tick one off to finish it.
+- **⌥⇧B** shows or hides the buddy, a small seedling by your cursor that
+  listens, thinks and speaks with Groot.
+- **Esc** stops an answer. It is only taken while Groot is answering.
+- Any shortcut another app already owns gets ⌃ added; the menu shows the real keys.
+- The menu bar icon lists writes waiting for you (holds), each shown in full
+  with **Run** and **Reject**, plus **Open at Login** and the permissions the
+  screen and fill features need (Accessibility, Screen Recording).
 
 The helper also starts the Groot service and OCP (if you use it) and keeps
 them running, so with **Open at Login** on, everything starts when you log in.
@@ -95,7 +108,12 @@ Details: [docs/phase-3-voice.md](docs/phase-3-voice.md).
 
 "Remind me to call the bank tomorrow at 5" sets it straight away: reminders are
 Groot's own list, so they need no confirmation ("cancel that reminder" undoes
-one). Holds and memory still wait for your OK. When it is due, it arrives on the
+one). They can repeat: "every weekday at 9", "every Monday and Thursday at
+6:30", "every 2 hours from 9 to 6". Say "I'll send Ariel the deck Friday" and
+it goes on your to-do list, with one nudge when it is due. Facts you tell it
+about yourself are remembered as you talk ("Noted: …"; "forget that" undoes
+one), but never in a conversation that read mail, calendar or your screen.
+Holds still wait for your OK. When it is due, it arrives on the
 channel in `GROOT_NOTIFY_CHANNEL`: with `macos`, a banner on this Mac, a chime
 and the reminder read aloud (`GROOT_REMINDERS_ALOUD=false` for the banner
 only); or a Telegram or Discord message. Reminders need `GROOT_SCHEDULER_ENABLED=true`.

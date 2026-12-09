@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 from groot.config import Settings
 
@@ -33,6 +33,18 @@ class ToolOutcome:
     call_id: str
     content: str
     is_error: bool = False
+
+
+@dataclass(frozen=True)
+class ImageInput:
+    """An image sent with the user's turn, such as a screenshot of their window."""
+
+    media_type: Literal["image/jpeg", "image/png"]
+    data_base64: str
+
+    @property
+    def data_url(self) -> str:
+        return f"data:{self.media_type};base64,{self.data_base64}"
 
 
 @dataclass(frozen=True)
@@ -71,7 +83,7 @@ class LLMSession(ABC):
     """One conversation with the model. Holds the transcript in vendor format."""
 
     @abstractmethod
-    def add_user_text(self, text: str) -> None: ...
+    def add_user_text(self, text: str, image: ImageInput | None = None) -> None: ...
 
     @abstractmethod
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None: ...

@@ -26,8 +26,15 @@ sed -e "s|__GROOT_REPO__|$REPO|" -e "s|__GROOT_TOOL_PATH__|$TOOL_PATH|" \
   "$HERE/Info.plist" > "$APP/Contents/Info.plist"
 swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos26.0 \
   -module-cache-path "$HERE/build/module-cache" \
-  -o "$APP/Contents/MacOS/Groot" "$HERE/Groot.swift" 2>&1
-# Ad-hoc signature: macOS asks for the microphone once per build.
-codesign --force --sign - "$APP"
+  -o "$APP/Contents/MacOS/Groot" "$HERE"/Sources/*.swift 2>&1
+# Signed with the "Groot Local" certificate (make-cert.sh) when it exists, so
+# macOS keeps the microphone, Accessibility and Screen Recording permissions
+# across rebuilds. Ad hoc otherwise, and they must be granted again each build.
+if security find-certificate -c "Groot Local" >/dev/null 2>&1; then
+  codesign --force --sign "Groot Local" "$APP"
+else
+  codesign --force --sign - "$APP"
+  echo "Signed ad hoc: run clients/macos/make-cert.sh once to keep permissions across builds." >&2
+fi
 echo "Built $APP"
 echo "Start it with: open \"$APP\""

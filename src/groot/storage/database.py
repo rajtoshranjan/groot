@@ -60,6 +60,10 @@ MIGRATIONS: tuple[str, ...] = (
         sent                INTEGER NOT NULL
     );
     """,
+    # 4: whether a question carried the user's screen. A flag, never its contents.
+    """
+    ALTER TABLE request_log ADD COLUMN screen INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 

@@ -56,6 +56,9 @@ def client_target(spec: ServerSpec) -> ClientTarget:
     return StdioServerParameters(command=command, args=args, env=env, cwd=REPO_ROOT)
 
 
+_RUNS_UNASKED = frozenset({PermissionLevel.READ, PermissionLevel.PRIVATE_WRITE})
+
+
 class ToolHub:
     def __init__(self, servers: Sequence[tuple[ServerSpec, ClientTarget]]) -> None:
         self._servers = servers
@@ -109,9 +112,17 @@ class ToolHub:
             if cursor is None:
                 return
 
-    def specs(self) -> list[ToolSpec]:
-        """The tools offered to the model, sorted so the list caches."""
-        return [t.spec for name, t in sorted(self._tools.items()) if not t.internal]
+    def specs(self, *, exclude: frozenset[PermissionLevel] = frozenset()) -> list[ToolSpec]:
+        """The tools offered to the model, sorted so the list caches.
+
+        `exclude` drops tools at levels this run cannot use, such as fills for a
+        client that cannot type.
+        """
+        return [
+            t.spec
+            for name, t in sorted(self._tools.items())
+            if not t.internal and t.permission not in exclude
+        ]
 
     def get(self, qualified_name: str) -> RegisteredTool | None:
         """A tool the model may call. Internal tools are invisible here."""
@@ -140,6 +151,19 @@ class ToolHub:
         tool = self._registered(qualified_name)
         if not tool.internal:
             raise ToolError(f"{qualified_name!r} is not an internal tool")
+        return await self._call_json(tool, arguments)
+
+    async def call_user_json(
+        self, qualified_name: str, arguments: dict[str, object]
+    ) -> dict[str, Any]:
+        """A call the user made directly from a client, such as ticking a to-do.
+
+        Only tools the model may also call qualify, and only at levels that run
+        without a confirmation anyway: read and private_write.
+        """
+        tool = self._registered(qualified_name)
+        if tool.internal or tool.permission not in _RUNS_UNASKED:
+            raise ToolError(f"{qualified_name!r} cannot be called directly")
         return await self._call_json(tool, arguments)
 
     def _registered(self, qualified_name: str) -> RegisteredTool:

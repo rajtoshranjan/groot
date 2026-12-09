@@ -15,6 +15,7 @@ from groot.core.jobs.briefing import BriefingJob
 from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.jobs.reminders import ReminderJob
+from groot.core.todos import TodoList
 from groot.llm.registry import build_provider
 from groot.notify.registry import build_notifier
 from groot.storage.actions import ActionStore
@@ -30,6 +31,7 @@ class Services:
     handler: EventHandler
     request_log: RequestLog
     actions: ActionExecutor
+    todos: TodoList
 
 
 @asynccontextmanager
@@ -73,6 +75,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 actions=ActionExecutor(
                     hub, action_store, ttl=timedelta(minutes=settings.action_ttl_minutes)
                 ),
+                todos=TodoList(hub),
             )
     finally:
         conn.close()

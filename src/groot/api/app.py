@@ -5,7 +5,7 @@ import contextlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from pydantic import BaseModel
@@ -16,7 +16,7 @@ from groot.config import Settings
 from groot.core.actions import ActionError, ActionResult
 from groot.core.events import EventResult, JobName, Proposal, TimerEvent, UserMessage
 from groot.core.scheduler import Scheduler, schedules_from
-from groot.errors import GrootError
+from groot.errors import GrootError, ToolError
 
 type ServicesFactory = Callable[[Settings], AbstractAsyncContextManager[Services]]
 
@@ -101,6 +101,20 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
             return ActionOutcome.of(svc.actions.reject(action_id, now()))
         except ActionError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+    @app.get("/todos", dependencies=protected)
+    async def list_todos(svc: Svc) -> list[dict[str, Any]]:
+        return await svc.todos.open()
+
+    @app.post(
+        "/todos/{todo_id}/done", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def todo_done(todo_id: str, svc: Svc) -> Response:
+        try:
+            await svc.todos.done(todo_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.post("/jobs/{job}/run", dependencies=protected)
     async def run_job(job: JobName, svc: Svc) -> EventResult:

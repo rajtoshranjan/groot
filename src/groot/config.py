@@ -159,6 +159,10 @@ class Settings(BaseSettings):
         return self.data_dir / "reminders.db"
 
     @property
+    def todos_path(self) -> Path:
+        return self.data_dir / "todos.db"
+
+    @property
     def mail_labels_path(self) -> Path:
         return self.data_dir / "mail-labels.jsonl"
 

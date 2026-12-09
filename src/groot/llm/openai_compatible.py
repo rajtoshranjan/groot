@@ -25,6 +25,7 @@ from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
     BaseLLMProvider,
+    ImageInput,
     LLMSession,
     ModelTurn,
     StopReason,
@@ -117,8 +118,20 @@ class OpenAICompatibleSession(LLMSession):
         self._tools = tools
         self._messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": system}]
 
-    def add_user_text(self, text: str) -> None:
-        self._messages.append({"role": "user", "content": text})
+    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
+        if image is None:
+            self._messages.append({"role": "user", "content": text})
+            return
+        # OCP forwards image_url parts to Claude as image blocks.
+        self._messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": text},
+                    {"type": "image_url", "image_url": {"url": image.data_url}},
+                ],
+            }
+        )
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         for outcome in outcomes:

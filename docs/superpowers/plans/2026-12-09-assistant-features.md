@@ -57,26 +57,36 @@ Rules the tests pin:
 ```python
 IST = ZoneInfo("Asia/Kolkata")
 
+
 def test_parse_rejects_unknown_form():
     with pytest.raises(ToolError, match="weekdays"):
         parse_repeat("fortnightly")
+
 
 def test_parse_rejects_short_interval():
     with pytest.raises(ToolError, match="15 minutes"):
         parse_repeat("every:10m")
 
+
 def test_between_only_for_intervals():
     with pytest.raises(ToolError):
         parse_repeat("daily", "09:00-18:00")
 
+
 def test_weekdays_skip_weekend():
     first = datetime(2026, 12, 11, 9, 0, tzinfo=IST)  # Friday
     after = first
-    assert next_occurrence(parse_repeat("weekdays"), first, after, IST) == datetime(2026, 12, 14, 9, 0, tzinfo=IST)
+    assert next_occurrence(parse_repeat("weekdays"), first, after, IST) == datetime(
+        2026, 12, 14, 9, 0, tzinfo=IST
+    )
+
 
 def test_weekly_days():
     first = datetime(2026, 12, 7, 18, 30, tzinfo=IST)  # Monday
-    assert next_occurrence(parse_repeat("weekly:mon,thu"), first, first, IST) == datetime(2026, 12, 10, 18, 30, tzinfo=IST)
+    assert next_occurrence(parse_repeat("weekly:mon,thu"), first, first, IST) == datetime(
+        2026, 12, 10, 18, 30, tzinfo=IST
+    )
+
 
 def test_daily_keeps_wall_clock_across_dst():
     london = ZoneInfo("Europe/London")
@@ -84,16 +94,21 @@ def test_daily_keeps_wall_clock_across_dst():
     nxt = next_occurrence(parse_repeat("daily"), first, first, london)
     assert (nxt.date(), nxt.hour, nxt.minute) == (date(2027, 3, 28), 9, 0)
 
+
 def test_interval_skips_missed():
     first = datetime(2026, 12, 9, 10, 0, tzinfo=IST)
     after = datetime(2026, 12, 9, 15, 30, tzinfo=IST)
-    assert next_occurrence(parse_repeat("every:2h"), first, after, IST) == datetime(2026, 12, 9, 16, 0, tzinfo=IST)
+    assert next_occurrence(parse_repeat("every:2h"), first, after, IST) == datetime(
+        2026, 12, 9, 16, 0, tzinfo=IST
+    )
+
 
 def test_interval_window_moves_to_next_day():
     rep = parse_repeat("every:2h", "09:00-18:00")
     first = datetime(2026, 12, 9, 9, 0, tzinfo=IST)
     after = datetime(2026, 12, 9, 17, 0, tzinfo=IST)
     assert next_occurrence(rep, first, after, IST) == datetime(2026, 12, 10, 9, 0, tzinfo=IST)
+
 
 def test_window_crossing_midnight():
     rep = parse_repeat("every:3h", "22:00-06:00")
@@ -102,10 +117,14 @@ def test_window_crossing_midnight():
     after = datetime(2026, 12, 10, 4, 0, tzinfo=IST)
     assert next_occurrence(rep, first, after, IST) == datetime(2026, 12, 10, 22, 0, tzinfo=IST)
 
+
 def test_describe():
     first = datetime(2026, 12, 7, 9, 0, tzinfo=IST)
     assert describe_repeat(parse_repeat("weekdays"), first, IST) == "every weekday at 09:00"
-    assert describe_repeat(parse_repeat("every:2h", "09:00-18:00"), first, IST) == "every 2 hours from 09:00 to 18:00"
+    assert (
+        describe_repeat(parse_repeat("every:2h", "09:00-18:00"), first, IST)
+        == "every 2 hours from 09:00 to 18:00"
+    )
 ```
 
 - [ ] **Step 2: Run** `uv run pytest tests/test_recurrence.py -v`. Expected: FAIL (module missing).

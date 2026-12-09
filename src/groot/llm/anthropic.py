@@ -18,6 +18,7 @@ from groot.config import Settings
 from groot.errors import LLMError
 from groot.llm.base import (
     BaseLLMProvider,
+    ImageInput,
     LLMSession,
     ModelTurn,
     StopReason,
@@ -140,8 +141,26 @@ class AnthropicSession(LLMSession):
         self._output_config: BetaOutputConfigParam = {"effort": provider.settings.effort}
         self._messages: list[BetaMessageParam] = []
 
-    def add_user_text(self, text: str) -> None:
-        self._messages.append({"role": "user", "content": text})
+    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
+        if image is None:
+            self._messages.append({"role": "user", "content": text})
+            return
+        self._messages.append(
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": image.media_type,
+                            "data": image.data_base64,
+                        },
+                    },
+                    {"type": "text", "text": text},
+                ],
+            }
+        )
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         results: list[BetaToolResultBlockParam] = [

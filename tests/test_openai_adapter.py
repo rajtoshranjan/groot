@@ -8,7 +8,7 @@ import pytest
 
 from groot.config import Settings
 from groot.errors import ConfigError, LLMError
-from groot.llm.base import StopReason, ToolOutcome, ToolSpec, Usage
+from groot.llm.base import ImageInput, StopReason, ToolOutcome, ToolSpec, Usage
 from groot.llm.openai import OpenAIProvider
 
 pytestmark = pytest.mark.anyio
@@ -140,3 +140,17 @@ async def test_api_errors_become_llm_errors(tmp_path: Path) -> None:
 def test_needs_a_model_name(settings: Settings) -> None:
     with pytest.raises(ConfigError, match="GROOT_OPENAI_MODEL"):
         OpenAIProvider(settings)
+
+
+async def test_a_screenshot_is_an_input_image(tmp_path: Path) -> None:
+    sent: list[dict[str, Any]] = []
+    reply = response([message("A login page.")], rid="r")
+    llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent).open_session(
+        system="s", tools=[]
+    )
+    llm.add_user_text("what is this?", ImageInput("image/jpeg", "AAAA"))
+    await llm.complete()
+    assert sent[0]["input"][0]["content"] == [
+        {"type": "input_text", "text": "what is this?"},
+        {"type": "input_image", "image_url": "data:image/jpeg;base64,AAAA", "detail": "auto"},
+    ]

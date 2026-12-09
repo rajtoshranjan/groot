@@ -8,7 +8,15 @@ from datetime import datetime
 
 from groot.agent.loop import AgentLoop, AgentRun
 from groot.config import Settings
-from groot.core.events import Event, EventResult, JobName, Proposal, TimerEvent, UserMessage
+from groot.core.events import (
+    ClientAction,
+    Event,
+    EventResult,
+    JobName,
+    Proposal,
+    TimerEvent,
+    UserMessage,
+)
 from groot.core.jobs.base import Job, JobResult
 from groot.errors import ConfigError, GrootError
 from groot.llm.base import Usage
@@ -23,6 +31,7 @@ class _Trace:
     client: str
     event_type: str
     now: datetime
+    screen: bool = False
     id: str = field(default_factory=lambda: uuid.uuid4().hex)
     started: float = field(default_factory=time.monotonic)
 
@@ -48,7 +57,12 @@ class EventHandler:
                 return await self._on_timer(event)
 
     async def _on_user_message(self, event: UserMessage) -> EventResult:
-        trace = _Trace(event.client, event.type, datetime.now(self._settings.tz))
+        trace = _Trace(
+            event.client,
+            event.type,
+            datetime.now(self._settings.tz),
+            screen=event.screen is not None,
+        )
         run = AgentRun()
         try:
             run = await self._agent.run(
@@ -57,6 +71,8 @@ class EventHandler:
                 # Read on every request, so edits to profile.md apply at once.
                 profile=load_profile(self._settings.profile_path),
                 request_id=trace.id,
+                screen=event.screen,
+                can_fill=event.can_fill,
             )
         except GrootError:
             self._record(trace, run.usage, run.tools_called, "error")
@@ -67,6 +83,7 @@ class EventHandler:
             answer=run.answer,
             outcome=run.outcome,
             proposals=[Proposal.of(a) for a in run.proposals],
+            client_actions=[ClientAction(kind="fill", text=text) for text in run.fills],
         )
 
     async def _on_timer(self, event: TimerEvent) -> EventResult:
@@ -97,5 +114,6 @@ class EventHandler:
                 tools_called=tools_called,
                 usage=usage,
                 latency_ms=round((time.monotonic() - trace.started) * 1000),
+                screen=trace.screen,
             )
         )
