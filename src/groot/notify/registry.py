@@ -10,7 +10,7 @@ from groot.notify.telegram import TelegramNotifier
 def build_notifier(settings: Settings) -> Notifier:
     match settings.notify_channel:
         case "macos":
-            return MacNotifier()
+            return MacNotifier(voice=settings.voice_tts_voice)
         case "telegram":
             return TelegramNotifier(
                 settings.telegram_bot_token.get_secret_value(), settings.telegram_chat_id

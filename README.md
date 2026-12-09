@@ -93,8 +93,9 @@ you use OCP). Details: [docs/phase-3-voice.md](docs/phase-3-voice.md).
 "Remind me to call the bank tomorrow at 5" sets it straight away: reminders are
 Groot's own list, so they need no confirmation ("cancel that reminder" undoes
 one). Holds and memory still wait for your OK. When it is due, it arrives on the
-channel in `GROOT_NOTIFY_CHANNEL`: `macos` for a banner on this Mac, or
-Telegram or Discord. Reminders need `GROOT_SCHEDULER_ENABLED=true`.
+channel in `GROOT_NOTIFY_CHANNEL`: with `macos`, a banner on this Mac, a chime
+and the reminder read aloud (`GROOT_REMINDERS_ALOUD=false` for the banner
+only); or a Telegram or Discord message. Reminders need `GROOT_SCHEDULER_ENABLED=true`.
 
 ## Run it in the background
 

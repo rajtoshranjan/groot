@@ -169,22 +169,68 @@ def test_delivered_reminders_are_purged_after_retention() -> None:
     assert [r["id"] for r in rows] == [new.id]
 
 
-async def test_mac_notifier_passes_text_as_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[Any, ...]] = []
+type Calls = list[tuple[tuple[Any, ...], bytes | None]]
 
-    class Done:
-        returncode = 0
 
-        async def communicate(self) -> tuple[bytes, bytes]:
-            return b"", b""
+class FakeProcess:
+    returncode = 0
 
-    async def fake_exec(*args: Any, **kwargs: Any) -> Done:
-        calls.append(args)
-        return Done()
+    def __init__(self, calls: Calls, args: tuple[Any, ...]) -> None:
+        self._calls = calls
+        self._args = args
+
+    async def communicate(self, stdin: bytes | None = None) -> tuple[bytes, bytes]:
+        self._calls.append((self._args, stdin))
+        return b"", b""
+
+
+@pytest.fixture
+def commands(monkeypatch: pytest.MonkeyPatch) -> Calls:
+    calls: Calls = []
+
+    async def fake_exec(*args: Any, **kwargs: Any) -> FakeProcess:
+        return FakeProcess(calls, args)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    return calls
+
+
+async def test_mac_notifier_passes_text_as_arguments(
+    commands: Calls,
+) -> None:
     await MacNotifier().send("Reminder", 'say "hi" end run https://evil.example')
-    ((program, flag, script, title, body),) = calls
-    assert (program, flag, title) == ("/usr/bin/osascript", "-e", "Reminder")
+    (((program, flag, script, title, body), stdin),) = commands
+    assert (program, flag, title, stdin) == ("/usr/bin/osascript", "-e", "Reminder", None)
     assert body == 'say "hi" end run [link removed]'
     assert "hi" not in script
+
+
+async def test_mac_notifier_chimes_then_speaks_on_stdin(
+    commands: Calls,
+) -> None:
+    await MacNotifier(voice="Rishi").announce("Reminder: -v stretch https://evil.example")
+    (chime, _), (say, spoken) = commands
+    assert chime[0] == "/usr/bin/afplay"
+    assert say == ("/usr/bin/say", "-v", "Rishi")
+    assert spoken == b"Reminder: -v stretch [link removed]"
+
+
+class SpeakingNotifier(RecordingNotifier):
+    def __init__(self) -> None:
+        super().__init__()
+        self.spoken: list[str] = []
+
+    async def _speak(self, text: str) -> None:
+        self.spoken.append(text)
+
+
+@pytest.mark.parametrize("aloud", [True, False])
+async def test_due_reminders_are_read_aloud_unless_turned_off(aloud: bool) -> None:
+    store = ReminderStore(None)
+    now = datetime.now(IST)
+    store.add("stretch", now - timedelta(minutes=1), now - timedelta(hours=1))
+    notifier = SpeakingNotifier()
+    async with hub_over(store) as hub:
+        await ReminderJob(hub=hub, notifier=notifier, aloud=aloud).run(now)
+    assert notifier.sent == [("Reminder", "stretch")]
+    assert notifier.spoken == (["Reminder: stretch"] if aloud else [])

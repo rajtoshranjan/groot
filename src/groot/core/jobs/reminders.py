@@ -1,8 +1,10 @@
 """Reminders: when one comes due, it is sent to you, once.
 
 No model is involved: the text is what you asked to be reminded of, which the
-reminders server already stripped of links. Runs that find nothing due are
-quiet, so a check every minute does not fill the request log.
+reminders server already stripped of links. Where the channel can speak (the
+macos one), each reminder is also read aloud; mail and briefings never are.
+Runs that find nothing due are quiet, so a check every minute does not fill
+the request log.
 """
 
 from datetime import datetime
@@ -16,9 +18,10 @@ DELIVERED_TOOL = "reminders__mark_delivered"
 
 
 class ReminderJob:
-    def __init__(self, *, hub: ToolHub, notifier: Notifier) -> None:
+    def __init__(self, *, hub: ToolHub, notifier: Notifier, aloud: bool = True) -> None:
         self._hub = hub
         self._notifier = notifier
+        self._aloud = aloud
 
     async def run(self, now: datetime) -> JobResult:
         if not self._notifier.enabled:
@@ -31,6 +34,8 @@ class ReminderJob:
             for reminder in due:
                 await self._notifier.send("Reminder", reminder["text"])
                 sent.append(reminder["id"])
+                if self._aloud:
+                    await self._notifier.announce(f"Reminder: {reminder['text']}")
         finally:
             # Whatever went out is recorded even if a later send failed, so
             # nothing arrives twice; the rest is retried on the next run.

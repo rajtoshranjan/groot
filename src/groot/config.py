@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     briefing_time: str = "07:30"  # local HH:MM; empty disables the briefing
     alert_interval_minutes: int = 10  # 0 disables mail alerts
     retention_days: int = 30  # mail-derived rows are deleted after this
+    # With the macos channel, a due reminder also chimes and is read aloud.
+    reminders_aloud: bool = True
 
     # Voice (Phase 3): hold ⌥ Space in the Groot helper (clients/macos), speak,
     # let go. Recognition is Apple's, on this Mac; answers use the built-in `say`.

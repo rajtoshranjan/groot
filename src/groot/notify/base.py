@@ -23,12 +23,22 @@ class Notifier(ABC):
             truncate(strip_links(body), self.body_limit),
         )
 
+    async def announce(self, text: str) -> None:
+        """Say a short message aloud, where the channel can (a reminder on a Mac).
+
+        Channels that cannot speak do nothing: the message was already sent.
+        """
+        await self._speak(truncate(strip_links(text), self.body_limit))
+
     @property
     def enabled(self) -> bool:
         return True
 
     @abstractmethod
     async def _deliver(self, title: str, body: str) -> None: ...
+
+    async def _speak(self, text: str) -> None:
+        return None
 
 
 class NullNotifier(Notifier):

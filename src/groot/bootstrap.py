@@ -56,7 +56,9 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     profile_path=settings.profile_path,
                 ),
                 "mail_alerts": MailAlertJob(hub=hub, notifier=notifier, log=proactive),
-                "reminders": ReminderJob(hub=hub, notifier=notifier),
+                "reminders": ReminderJob(
+                    hub=hub, notifier=notifier, aloud=settings.reminders_aloud
+                ),
                 "purge": PurgeJob(
                     log=proactive,
                     actions=action_store,
