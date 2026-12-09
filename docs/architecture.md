@@ -1,0 +1,131 @@
+# Architecture
+
+One local service sits between your triggers (a hotkey, a timer, your phone)
+and your data. The agent loop knows only two things: a model, through a
+neutral interface, and tools, through MCP. Everything else plugs into one of
+those.
+
+```
+ Raycast / CLI / phone ──HTTP + bearer──▶ api/app.py ──▶ core/handler.py  handle(event)
+ core/scheduler.py ───────TimerEvent────────────────────▶      │      │
+                                                               │      └─▶ core/jobs/  briefing, alerts, purge
+                                                               ▼                  │         │
+                                                        agent/loop.py             │         └─▶ notify/ (ntfy)
+                                                         │        │               │
+                                     llm/base.py ◀───────┘        └──▶ tools/hub.py ◀┘
+                                      │      │                          │ MCP (stdio)
+                         llm/anthropic.py  llm/openai.py                ├──▶ servers/rules/   ← your rulebook
+                                                                        │       │
+                                                                        │       ▼  integrations/google/ ──MCP──▶ Google Calendar, Gmail
+                                                                        └──▶ servers/memory/  → profile.md
+```
+
+## Packages and what they own
+
+| Package | Owns | Imports from groot |
+| --- | --- | --- |
+| `config.py`, `errors.py` | Settings and the error hierarchy | nothing |
+| `domain/` | Shared concepts: `CalendarEvent`, `MailMessage`, verdicts, permission levels and the policy, text hygiene | config, errors |
+| `llm/` | The neutral model interface, the Anthropic and OpenAI adapters, the registry | config, errors, domain |
+| `notify/` | The one outbound path (ntfy), used only by jobs | config, errors, domain |
+| `tools/` | The server registry (`servers.toml`) and the MCP hub | domain, llm |
+| `storage/` | SQLite schema and repositories: request log, pending actions, alerts, briefings | domain, llm |
+| `memory/` | Reading `profile.md` | config |
+| `agent/` | The loop, prompts, mail triage | domain, llm, tools, storage |
+| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, gates, evals | agent and everything below it |
+| `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors |
+| `servers/` | First-party MCP servers (`rules`, `memory`), each runnable as `python -m` | domain, integrations |
+| `bootstrap.py` | Wiring everything together: the only composition root | everything above |
+| `api/` | HTTP routes and bearer auth | core, bootstrap |
+| `cli.py` | The `groot` command | anything |
+
+Dependencies point down this table and never form a cycle. Vendor SDKs are
+imported only in `llm/<vendor>.py` and `integrations/<vendor>/`, and the agent
+loop never imports a server or an integration.
+
+## A question, end to end
+
+1. The hotkey runs `groot ask "..."`, which POSTs `{"text": ...}` to `/events` with the bearer token.
+2. `handle(event)` stamps the current time in your zone, loads `profile.md` and runs the loop.
+3. The loop opens a model session with a cacheable system prompt (instructions + profile) and the sorted tool list, and sends the question with the date, time and zone.
+4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.
+5. The rules server queries its source (fixture or Google), maps results to narrow domain models (no descriptions, bodies or links), applies your rulebook and returns what passes.
+6. The answer comes back as plain text, with any proposals listed in full. The request is logged with tools, tokens and latency, never the question or answer.
+
+## A timer, end to end (Phase 4)
+
+`core/scheduler.py` fires `TimerEvent`s into the same `handle(event)`. Jobs
+gather data in code through internal read tools (`rules__mail_scan`), triage
+mail with the same `agent/triage.py` the Phase 2 eval measures, and give the
+model **no tools at all** when writing a briefing. Code then sends the text,
+stripped of links, to the one recipient you configured. Mail alerts involve no
+model: sender and subject, when an `alert` rule fires.
+
+## A write, end to end (Phase 5)
+
+The model calls `rules__create_hold`. The registry says `reversible_write`, so
+the loop stores a `PendingAction` with the exact arguments and tells the model
+it has not run. You see it in full (`groot actions`) and run `groot confirm
+<id>`. `core/actions.py` re-checks that the tool and its permission level are
+unchanged, that a run tainted by mail isn't asking for a `clean_run_only` or
+physical tool, and then runs exactly what was stored. Proposals expire after 30
+minutes.
+
+## How to grow it
+
+**A new capability** (notes, home devices, the systems your Phase 0 log named):
+write an MCP server, in `servers/<name>/` if it's yours, then register it:
+
+```toml
+[servers.notes]
+module = "groot.servers.notes"     # or command = "...", or url = "https://..."
+permission = "read"
+tool_permissions = { add_note = "reversible_write" }
+untrusted_content = false          # true if results carry text others wrote
+clean_run_only = false             # true to refuse it after untrusted content
+internal_tools = []                # tools for Groot's jobs, hidden from the model
+```
+
+The loop doesn't change.
+
+**A new trigger** (phone message, webhook): add a model to `core/events.py`,
+add it to the `Event` union, and add a branch in `EventHandler.handle`.
+
+**A new job**: implement `Job.run(now)` in `core/jobs/`, add its name to
+`JobName`, wire it in `bootstrap.py` and give it a `Schedule`.
+
+**A new model provider**: implement `BaseLLMProvider` and `LLMSession` in
+`llm/<vendor>.py` and add one line to `llm/registry.py`.
+
+**A new notification channel**: subclass `Notifier` in `notify/` and add it to
+`notify/registry.py`. It must send to one fixed recipient.
+
+**A new rule**: mail rules are data in `~/.groot/rulebook.toml` (check with
+`groot rules-check`). Calendar rules are code in
+`servers/rules/rulebook/calendar.py`, with a test.
+
+**A new table**: append a migration to `MIGRATIONS` in `storage/database.py`.
+Never edit one that has shipped.
+
+## Security model in code
+
+| Control | Where |
+| --- | --- |
+| Loopback only, bearer token | `config.py` (`_loopback_only`), `api/auth.py` |
+| Permission levels enforced before every call | `domain/permissions.py`, `agent/loop.py` |
+| Writes become proposals; confirmed actions run exactly as stored | `storage/actions.py`, `core/actions.py` |
+| Memory and physical tools refused after untrusted content | `RunState.read_untrusted`, `clean_run_only` in the registry |
+| No raw fields reach the model | `domain/calendar.py`, `domain/mail.py` (`for_model`), `domain/text.py` |
+| Safety rules drop OTPs and resets before your rules run | `servers/rules/rulebook/mail.py` (`SENSITIVE_SUBJECT`) |
+| Read-only Google scopes; `calendar.events` only with holds on | `integrations/google/oauth.py` (`required_scopes`) |
+| Holds touch only events Groot created | `integrations/google/calendar.py` (`HOLD_MARKER` checked before delete) |
+| Google token held only by the rules server | the rules server runs as a child process |
+| Child servers get only `GROOT_*` env vars | `tools/hub.py` (`client_target`) |
+| No outbound tool for the model; briefings written without tools | `core/jobs/briefing.py`, `notify/` |
+| No questions, answers or bodies in logs; mail-derived rows purged | `storage/database.py`, `core/jobs/purge.py` |
+
+## Not built, on purpose
+
+- **Mail drafts.** They need access to your real account, which stays undecided (default: no).
+- **Device control.** After Phase 5, as a separate server marked `physical`.
+- **Reconnecting a crashed MCP server.** Restart the service.

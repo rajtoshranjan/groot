@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Runs `groot serve` as a user service that starts at login and restarts if it
+  exits. Replace __HOME__ and __REPO__, then see README "Run it in the background".
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>io.groot.agent</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__HOME__/.local/bin/groot</string>
+        <string>serve</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>__REPO__</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>__HOME__/.groot/serve.log</string>
+    <key>StandardErrorPath</key>
+    <string>__HOME__/.groot/serve.log</string>
+</dict>
+</plist>

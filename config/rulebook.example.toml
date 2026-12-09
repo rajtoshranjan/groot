@@ -1,0 +1,28 @@
+# Your mail rulebook. Copy to ~/.groot/rulebook.toml and edit.
+#
+# Rules run in order and the first match wins. Mail that matches no rule is
+# left for the model to judge. Safety rules always run first and drop OTPs,
+# password resets and sign-in codes, whatever this file says.
+#
+# action:  ignore   never reaches the model
+#          surface  always included in answers and briefings
+#          alert    surface, and notify you right away (Phase 4)
+# Match on any of (every field you set must match):
+#   senders           exact addresses, or "@domain.com" for a whole domain
+#   subject_contains  any of these words or phrases, case-insensitive
+#   labels            any of these Gmail label ids, e.g. CATEGORY_PROMOTIONS
+
+[[mail]]
+name = "manager"
+action = "alert"
+senders = ["ariel@example.com"]
+
+[[mail]]
+name = "team"
+action = "surface"
+senders = ["@example.com"]
+
+[[mail]]
+name = "promotions"
+action = "ignore"
+labels = ["CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL"]

@@ -1,0 +1,82 @@
+"""SQLite connection and schema migrations.
+
+Migrations are append-only: add a new entry to MIGRATIONS, never edit one that
+has shipped. PRAGMA user_version records how many have run.
+"""
+
+import sqlite3
+from pathlib import Path
+
+MIGRATIONS: tuple[str, ...] = (
+    # 1: request log. No message bodies, questions or answers are stored.
+    """
+    CREATE TABLE request_log (
+        id                 TEXT PRIMARY KEY,
+        created_at         TEXT NOT NULL,
+        client             TEXT NOT NULL,
+        event_type         TEXT NOT NULL,
+        provider           TEXT NOT NULL,
+        model              TEXT NOT NULL,
+        outcome            TEXT NOT NULL,
+        tools_called       TEXT NOT NULL,
+        input_tokens       INTEGER NOT NULL,
+        output_tokens      INTEGER NOT NULL,
+        cache_read_tokens  INTEGER NOT NULL,
+        cache_write_tokens INTEGER NOT NULL,
+        latency_ms         INTEGER NOT NULL,
+        only_here          INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX request_log_created_at ON request_log (created_at);
+    """,
+    # 2: writes proposed by the model, waiting for your confirmation (Phase 5).
+    """
+    CREATE TABLE pending_actions (
+        id          TEXT PRIMARY KEY,
+        created_at  TEXT NOT NULL,
+        request_id  TEXT NOT NULL,
+        tool        TEXT NOT NULL,
+        arguments   TEXT NOT NULL,
+        permission  TEXT NOT NULL,
+        tainted     INTEGER NOT NULL,
+        status      TEXT NOT NULL,
+        decided_at  TEXT,
+        result      TEXT
+    );
+    CREATE INDEX pending_actions_status ON pending_actions (status, created_at);
+    """,
+    # 3: proactive messages (Phase 4). Mail-derived rows hold ids, never content.
+    """
+    CREATE TABLE alerted_messages (
+        message_id  TEXT PRIMARY KEY,
+        alerted_at  TEXT NOT NULL
+    );
+    CREATE TABLE briefings (
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at          TEXT NOT NULL,
+        local_date          TEXT NOT NULL,
+        events              INTEGER NOT NULL,
+        rulebook_surfaced   INTEGER NOT NULL,
+        judged_surfaced     INTEGER NOT NULL,
+        sent                INTEGER NOT NULL
+    );
+    """,
+)
+
+
+def connect(path: Path | None) -> sqlite3.Connection:
+    """Open (and migrate) the database. `None` gives a throwaway in-memory one."""
+    if path is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path or ":memory:", check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    migrate(conn)
+    return conn
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    (version,) = conn.execute("PRAGMA user_version").fetchone()
+    for number, script in enumerate(MIGRATIONS[version:], start=version + 1):
+        with conn:
+            conn.executescript(script)
+            conn.execute(f"PRAGMA user_version = {number}")

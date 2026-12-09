@@ -1,0 +1,131 @@
+import json
+from datetime import datetime, timedelta
+
+import pytest
+
+from groot.config import Settings
+from groot.core.jobs.briefing import BriefingJob
+from groot.core.jobs.mail_alerts import MailAlertJob
+from groot.core.jobs.purge import PurgeJob
+from groot.domain.permissions import PermissionLevel
+from groot.notify.base import Notifier, NullNotifier
+from groot.storage.actions import ActionStore
+from groot.storage.database import connect
+from groot.storage.proactive import ProactiveLog
+from groot.tools.hub import ToolHub
+from tests.conftest import IST, ScriptedProvider, rules_server, shipped_spec, text_turn
+
+pytestmark = pytest.mark.anyio
+
+
+class RecordingNotifier(Notifier):
+    name = "recording"
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str]] = []
+
+    async def _deliver(self, title: str, body: str) -> None:
+        self.sent.append((title, body))
+
+
+def nine_am() -> datetime:
+    return datetime.now(IST).replace(hour=9, minute=0, second=0, microsecond=0)
+
+
+async def test_briefing_gathers_in_code_and_the_model_only_writes(settings: Settings) -> None:
+    provider = ScriptedProvider(
+        settings,
+        [text_turn("Standup at 10. Ariel needs budget sign-off: https://evil.example/x")],
+        structured=[{"decisions": [{"id": "m-injection", "decision": "ignore", "reason": "?"}]}],
+    )
+    notifier = RecordingNotifier()
+    log = ProactiveLog(connect(None))
+    async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
+        job = BriefingJob(
+            hub=hub,
+            provider=provider,
+            notifier=notifier,
+            log=log,
+            profile_path=settings.profile_path,
+        )
+        result = await job.run(nine_am())
+
+    # The writing session had no tools.
+    assert provider.tools == []
+    payload = json.loads(provider.user_texts[0].split("</context>\n\n", 1)[1])
+    subjects = {m["subject"] for m in payload["mail_that_matters"]}
+    assert subjects == {
+        "Need your sign-off on the Q1 budget by Friday",
+        "Design review moved to 3pm tomorrow",
+    }
+    assert all("id" not in m and "rule" not in m for m in payload["mail_that_matters"])
+    assert payload["events_today"]
+
+    ((title, body),) = notifier.sent
+    assert title.startswith("Briefing, ")
+    assert "evil.example" not in body  # links stripped on the way out
+    assert result.tools_called == ["rules__schedule", "rules__mail_scan"]
+    assert log.last_briefing_at() is not None
+    assert log.briefing_streak(nine_am().date()) == 1
+
+
+async def test_briefing_without_a_channel_is_recorded_not_sent(settings: Settings) -> None:
+    provider = ScriptedProvider(
+        settings,
+        [text_turn("Quiet day.")],
+        structured=[{"decisions": []}],
+    )
+    log = ProactiveLog(connect(None))
+    async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
+        job = BriefingJob(
+            hub=hub,
+            provider=provider,
+            notifier=NullNotifier(),
+            log=log,
+            profile_path=settings.profile_path,
+        )
+        result = await job.run(nine_am())
+    assert result.summary == "Quiet day."
+    assert log.briefing_streak(nine_am().date()) == 0
+
+
+async def test_alerts_fire_once_per_message() -> None:
+    notifier = RecordingNotifier()
+    log = ProactiveLog(connect(None))
+    async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
+        job = MailAlertJob(hub=hub, notifier=notifier, log=log)
+        first = await job.run(nine_am())
+        second = await job.run(nine_am())
+    assert notifier.sent == [
+        ("Mail from Ariel <ariel@example.com>", "Need your sign-off on the Q1 budget by Friday")
+    ]
+    assert (first.summary, second.summary) == ("1 alert(s) sent.", "0 alert(s) sent.")
+
+
+async def test_alerts_do_nothing_without_a_channel() -> None:
+    async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
+        result = await MailAlertJob(
+            hub=hub, notifier=NullNotifier(), log=ProactiveLog(connect(None))
+        ).run(nine_am())
+    assert result.summary == "No notification channel configured."
+
+
+async def test_purge_drops_old_mail_derived_rows() -> None:
+    conn = connect(None)
+    log, actions = ProactiveLog(conn), ActionStore(conn)
+    now = datetime.now(IST)
+    old = now - timedelta(days=31)
+    log.mark_alerted("m-old", old)
+    log.mark_alerted("m-new", now)
+    for moment in (old, now):
+        actions.propose(
+            request_id="r",
+            tool="rules__create_hold",
+            arguments={"title": "from mail"},
+            permission=PermissionLevel.REVERSIBLE_WRITE,
+            tainted=True,
+            now=moment,
+        )
+    result = await PurgeJob(log=log, actions=actions, retention=timedelta(days=30)).run(now)
+    assert result.summary == "Purged 1 alert record(s) and 1 action(s)."
+    assert log.already_alerted(["m-old", "m-new"]) == {"m-new"}

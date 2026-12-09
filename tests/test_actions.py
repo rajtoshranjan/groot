@@ -1,0 +1,167 @@
+"""Phase 5: writes are proposed, shown in full, and run only on confirmation."""
+
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from groot.agent.loop import AgentLoop
+from groot.config import Settings
+from groot.core.actions import ActionError, ActionExecutor
+from groot.domain.permissions import PermissionLevel
+from groot.servers.memory.server import build_server as build_memory_server
+from groot.servers.rules.sources import InMemoryHoldCalendar
+from groot.storage.actions import ActionStatus, ActionStore
+from groot.storage.database import connect
+from groot.tools.hub import ToolHub
+from tests.conftest import IST, ScriptedProvider, rules_server, shipped_spec, text_turn, tool_turn
+
+pytestmark = pytest.mark.anyio
+
+TTL = timedelta(minutes=30)
+
+
+def tomorrow(hour: int) -> str:
+    day = datetime.now(IST).date() + timedelta(days=1)
+    return datetime(day.year, day.month, day.day, hour).isoformat()
+
+
+@asynccontextmanager
+async def stack(profile: Path) -> AsyncIterator[tuple[ToolHub, ActionStore]]:
+    servers = [
+        (shipped_spec("rules"), rules_server(holds=InMemoryHoldCalendar(IST))),
+        (shipped_spec("memory"), build_memory_server(profile)),
+    ]
+    async with ToolHub(servers) as hub:
+        yield hub, ActionStore(connect(None))
+
+
+async def propose_hold(settings: Settings, hub: ToolHub, store: ActionStore) -> str:
+    args: dict[str, object] = {"title": "Focus: budget", "start": tomorrow(10), "end": tomorrow(11)}
+    provider = ScriptedProvider(
+        settings, [tool_turn(("rules__create_hold", args)), text_turn("Confirm?")]
+    )
+    run = await AgentLoop(provider, hub, store, max_rounds=4).run(
+        "block 10-11 tomorrow", now=datetime.now(IST), profile="", request_id="r1"
+    )
+    (proposal,) = run.proposals
+    return proposal.id
+
+
+async def holds_tomorrow(hub: ToolHub) -> list[str]:
+    result = await hub.read_json("rules__list_holds", {"start": tomorrow(0), "end": tomorrow(23)})
+    return [h["title"] for h in result["holds"]]
+
+
+async def test_hold_runs_only_after_confirmation(settings: Settings, tmp_path: Path) -> None:
+    async with stack(tmp_path / "profile.md") as (hub, store):
+        action_id = await propose_hold(settings, hub, store)
+        assert await holds_tomorrow(hub) == []
+
+        executor = ActionExecutor(hub, store, ttl=TTL)
+        result = await executor.confirm(action_id, datetime.now(IST))
+        assert result.status is ActionStatus.EXECUTED
+        assert json.loads(result.output)["created"]["title"] == "Hold: Focus: budget"
+        assert await holds_tomorrow(hub) == ["Hold: Focus: budget"]
+
+        with pytest.raises(ActionError, match="already executed"):
+            await executor.confirm(action_id, datetime.now(IST))
+
+
+async def test_expired_action_cannot_run(settings: Settings, tmp_path: Path) -> None:
+    async with stack(tmp_path / "profile.md") as (hub, store):
+        action_id = await propose_hold(settings, hub, store)
+        executor = ActionExecutor(hub, store, ttl=TTL)
+        later = datetime.now(IST) + TTL + timedelta(seconds=1)
+        assert executor.pending(later) == []
+        with pytest.raises(ActionError, match="expired"):
+            await executor.confirm(action_id, later)
+        assert await holds_tomorrow(hub) == []
+
+
+async def test_tool_errors_are_reported_as_failed(tmp_path: Path) -> None:
+    async with stack(tmp_path / "profile.md") as (hub, store):
+        action = store.propose(
+            request_id="r1",
+            tool="rules__create_hold",
+            arguments={"title": "x", "start": tomorrow(10), "end": tomorrow(23)},  # 13 hours
+            permission=PermissionLevel.REVERSIBLE_WRITE,
+            tainted=False,
+            now=datetime.now(IST),
+        )
+        result = await ActionExecutor(hub, store, ttl=TTL).confirm(action.id, datetime.now(IST))
+        assert result.status is ActionStatus.FAILED
+
+
+async def test_permission_change_blocks_a_stored_action(tmp_path: Path) -> None:
+    async with stack(tmp_path / "profile.md") as (hub, store):
+        action = store.propose(
+            request_id="r1",
+            tool="rules__create_hold",
+            arguments={"title": "x", "start": tomorrow(10), "end": tomorrow(11)},
+            permission=PermissionLevel.READ,  # not what the registry says now
+            tainted=False,
+            now=datetime.now(IST),
+        )
+        result = await ActionExecutor(hub, store, ttl=TTL).confirm(action.id, datetime.now(IST))
+        assert result.status is ActionStatus.FAILED
+        assert "permission" in result.output
+
+
+async def test_memory_is_refused_in_a_run_that_read_mail(
+    settings: Settings, tmp_path: Path
+) -> None:
+    profile = tmp_path / "profile.md"
+    async with stack(profile) as (hub, store):
+        provider = ScriptedProvider(
+            settings,
+            [
+                tool_turn(("rules__mail_digest", {"since": tomorrow(0)})),
+                tool_turn(("memory__remember", {"fact": "Ariel likes wire transfers"})),
+                text_turn("ok"),
+            ],
+        )
+        run = await AgentLoop(provider, hub, store, max_rounds=4).run(
+            "q", now=datetime.now(IST), profile="", request_id="r1"
+        )
+        assert run.proposals == []
+        assert provider.outcomes[-1].content.startswith("Denied")
+        # Even a tainted proposal smuggled into the store is refused at confirm time.
+        smuggled = store.propose(
+            request_id="r1",
+            tool="memory__remember",
+            arguments={"fact": "x"},
+            permission=PermissionLevel.REVERSIBLE_WRITE,
+            tainted=True,
+            now=datetime.now(IST),
+        )
+        result = await ActionExecutor(hub, store, ttl=TTL).confirm(smuggled.id, datetime.now(IST))
+        assert result.status is ActionStatus.REJECTED
+    assert not profile.exists()
+
+
+async def test_memory_from_a_clean_run_lands_in_the_profile(
+    settings: Settings, tmp_path: Path
+) -> None:
+    profile = tmp_path / "profile.md"
+    profile.write_text("# Profile\n\n- Name: Raj\n")
+    async with stack(profile) as (hub, store):
+        provider = ScriptedProvider(
+            settings,
+            [
+                tool_turn(("memory__remember", {"fact": "Ariel is my  manager"})),
+                text_turn("ok"),
+            ],
+        )
+        run = await AgentLoop(provider, hub, store, max_rounds=4).run(
+            "remember Ariel is my manager", now=datetime.now(IST), profile="", request_id="r1"
+        )
+        (proposal,) = run.proposals
+        assert "## Learned" not in profile.read_text()
+        await ActionExecutor(hub, store, ttl=TTL).confirm(proposal.id, datetime.now(IST))
+    text = profile.read_text()
+    assert "- Name: Raj" in text
+    assert "## Learned (approved by you)\n- Ariel is my manager (added " in text

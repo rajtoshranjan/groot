@@ -1,0 +1,28 @@
+# The server registry. Every capability the agent can use is an MCP server
+# listed here, with the permission level the agent loop enforces.
+#
+# Reach a server with exactly one of:
+#   module = "pkg.module"          first-party server, run as `python -m pkg.module`
+#   command = "x", args = [...]    any stdio MCP server
+#   url = "https://..."            a Streamable HTTP MCP server
+#
+# permission: read | reversible_write | irreversible_write | physical
+#   Set here, never by the server. Override per tool with tool_permissions.
+#   Anything above read becomes a proposal you confirm before it runs.
+# untrusted_content: true when results can carry text other people wrote.
+# clean_run_only: tools refused outright once a run has read untrusted content.
+#   Physical tools always behave this way.
+# internal_tools: callable by Groot's own jobs, never offered to the model.
+
+[servers.rules]
+module = "groot.servers.rules"
+permission = "read"
+# Invite titles and mail are written by other people.
+untrusted_content = true
+internal_tools = ["mail_scan", "mail_lookup"]
+tool_permissions = { create_hold = "reversible_write", remove_hold = "reversible_write" }
+
+[servers.memory]
+module = "groot.servers.memory"
+permission = "reversible_write"
+clean_run_only = true
