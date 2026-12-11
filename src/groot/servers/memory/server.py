@@ -8,6 +8,7 @@ invites or the screen: nothing other people wrote can become memory. Only the
 """
 
 import difflib
+import hashlib
 import re
 from datetime import date
 from pathlib import Path
@@ -30,7 +31,7 @@ def build_server(profile_path: Path) -> MCPServer:
     server = MCPServer("memory", instructions="Facts the user told you, in profile.md.")
 
     @server.tool()
-    def remember(fact: str) -> str:
+    def remember(fact: str) -> dict[str, str]:
         """Save one durable fact the user told you about themselves. Runs straight away.
 
         Use for facts from the user's own message, such as "Ariel is my
@@ -44,25 +45,31 @@ def build_server(profile_path: Path) -> MCPServer:
             raise ToolError(f"a fact may be at most {FACT_LIMIT} characters")
         known = learned_facts(profile_path)
         if any(clean.casefold() == k.casefold() for k in known):
-            return f"Already remembered: {clean}"
+            return {"already_remembered": clean, "id": fact_id(clean)}
         if len(known) >= MAX_FACTS:
             raise ToolError(
                 f"memory holds at most {MAX_FACTS} learned facts; ask the user which to forget"
             )
         append_fact(profile_path, clean, date.today())
-        return f"Noted: {clean}"
+        return {"noted": clean, "id": fact_id(clean)}
 
     @server.tool()
-    def forget(fact: str) -> str:
+    def forget(fact: str) -> dict[str, str]:
         """Forget a fact Groot learned, given in the user's words. Runs straight away."""
-        return f"Forgot: {remove_fact(profile_path, fact)}"
+        removed = remove_fact(profile_path, fact)
+        return {"forgot": removed, "id": fact_id(removed)}
 
     @server.tool()
     def list_memories() -> dict[str, Any]:
         """List the facts Groot has learned about the user."""
-        return {"facts": learned_facts(profile_path)}
+        return {"facts": [{"id": fact_id(f), "fact": f} for f in learned_facts(profile_path)]}
 
     return server
+
+
+def fact_id(fact: str) -> str:
+    """A short, stable id for a fact, so history can point at it without keeping its text."""
+    return hashlib.sha256(fact.casefold().encode()).hexdigest()[:10]
 
 
 def append_fact(path: Path, fact: str, today: date) -> None:

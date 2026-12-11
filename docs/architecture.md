@@ -32,7 +32,7 @@ those.
 | `llm/` | The neutral model interface, the Anthropic, OpenAI and OpenAI-compatible (OCP) adapters, the registry | config, errors, domain |
 | `notify/` | The one outbound path (a macOS banner, or one fixed Telegram or Discord chat), used only by jobs | config, errors, domain |
 | `tools/` | The server registry (`servers.toml`) and the MCP hub | domain, llm |
-| `storage/` | SQLite schema and repositories: request log, pending actions, alerts, briefings | domain, llm |
+| `storage/` | SQLite schema and repositories: request log, pending actions, the write log, alerts, briefings | domain, llm |
 | `memory/` | Reading `profile.md` | config |
 | `agent/` | The loop, prompts, mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals | agent and everything below it |
@@ -91,6 +91,11 @@ unchanged, that a run tainted by mail isn't asking for a `clean_run_only` or
 physical tool, and then runs exactly what was stored. Proposals expire after 30
 minutes.
 
+A write that runs without asking (`private_write`, `local_input`) goes into the
+write log (`storage/writes.py`) as its tool, time and the id of what it changed,
+never its text. `core/history.py` joins those ids with the reminders, to-dos and
+facts listed right now, plus the proposals you confirmed, for `groot history`.
+
 ## How to grow it
 
 **A new capability** (notes, home devices, any other system):
@@ -145,6 +150,7 @@ Never edit one that has shipped.
 | Child servers get only `GROOT_*` env vars | `tools/hub.py` (`client_target`) |
 | No outbound tool for the model; briefings written without tools | `core/jobs/briefing.py`, `notify/` |
 | No questions, answers or bodies in logs; mail-derived rows purged | `storage/database.py`, `core/jobs/purge.py` |
+| History keeps kinds and ids, never text, so forgetting really forgets | `storage/writes.py` (`ref_of`), `core/history.py` |
 
 ## Not built, on purpose
 

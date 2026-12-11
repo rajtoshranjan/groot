@@ -10,6 +10,7 @@ from groot.config import Settings
 from groot.core.actions import ActionExecutor
 from groot.core.events import JobName
 from groot.core.handler import EventHandler
+from groot.core.history import History
 from groot.core.jobs.base import Job
 from groot.core.jobs.briefing import BriefingJob
 from groot.core.jobs.mail_alerts import MailAlertJob
@@ -22,6 +23,7 @@ from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.proactive import ProactiveLog
 from groot.storage.request_log import RequestLog
+from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import load_servers
 
@@ -32,6 +34,7 @@ class Services:
     request_log: RequestLog
     actions: ActionExecutor
     todos: TodoList
+    history: History
 
 
 @asynccontextmanager
@@ -48,6 +51,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
             provider = build_provider(settings)
             action_store = ActionStore(conn)
             proactive = ProactiveLog(conn)
+            writes = WriteLog(conn)
             notifier = build_notifier(settings)
             jobs: Mapping[JobName, Job] = {
                 "morning_briefing": BriefingJob(
@@ -64,10 +68,13 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                 "purge": PurgeJob(
                     log=proactive,
                     actions=action_store,
+                    writes=writes,
                     retention=timedelta(days=settings.retention_days),
                 ),
             }
-            agent = AgentLoop(provider, hub, action_store, max_rounds=settings.max_tool_rounds)
+            agent = AgentLoop(
+                provider, hub, action_store, writes=writes, max_rounds=settings.max_tool_rounds
+            )
             request_log = RequestLog(conn)
             yield Services(
                 handler=EventHandler(settings, agent, request_log, jobs),
@@ -76,6 +83,7 @@ async def open_services(settings: Settings) -> AsyncIterator[Services]:
                     hub, action_store, ttl=timedelta(minutes=settings.action_ttl_minutes)
                 ),
                 todos=TodoList(hub),
+                history=History(hub, writes, action_store),
             )
     finally:
         conn.close()

@@ -19,6 +19,7 @@ from groot.llm.base import (
     Usage,
 )
 from groot.storage.actions import ActionStore, PendingAction
+from groot.storage.writes import Write, WriteLog, ref_of
 from groot.tools.hub import ToolHub
 
 
@@ -68,11 +69,13 @@ class AgentLoop:
         hub: ToolHub,
         actions: ActionStore,
         *,
+        writes: WriteLog,
         max_rounds: int,
     ) -> None:
         self._provider = provider
         self._hub = hub
         self._actions = actions
+        self._writes = writes
         self._max_rounds = max_rounds
 
     @property
@@ -191,6 +194,17 @@ class AgentLoop:
             return ToolOutcome(call.id, str(exc), is_error=True)
         if tool.server.untrusted_content:
             state.read_untrusted = True
+        if tool.permission is not PermissionLevel.READ and not result.is_error:
+            # Ran without asking: kept for `groot history`, by kind and id only.
+            self._writes.record(
+                Write(
+                    now,
+                    request_id,
+                    call.name,
+                    tool.permission,
+                    ref_of(call.arguments, result.content),
+                )
+            )
         if filling and not result.is_error:
             # The client types this after the answer arrives; it never submits.
             run.fills.append(json.loads(result.content)["fill"])

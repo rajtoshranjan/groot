@@ -70,6 +70,7 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **Typed question box (⌥⇧Space)** | For when you can't talk. "Include the front window" sends the window that was in front when you pressed the keys; it is read only if you tick it. |
 | **Fill the focused field** | When an answer comes with text to fill, the helper types it into the field you had focused when you pressed the hotkey: at the cursor, replacing any selection. It never presses Enter, Tab or any key, so you see it before anything is sent, and ⌘Z undoes it. |
 | **Fill safety** | Refused in terminals (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm) and password fields. Line breaks are kept only in multi-line fields, and never in code editors with built-in terminals (VS Code, Cursor, Zed, Xcode, JetBrains). If the field lost focus, the text is copied instead. Apps that refuse typed text get it through their own Edit > Paste item, and your clipboard is put back. |
+| **History…** | A menu item: what Groot changed in the last 24 hours, in a window. |
 | **To-do list (⌥⇧T)** | A small panel with your open to-dos, overdue in red, each with a box to tick it off. Esc closes it. |
 | **Permissions** | The menu shows Accessibility (fill, window text) and Screen Recording (screenshot) as granted, or **Grant…**. Without them everything else still works. |
 | **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
@@ -166,6 +167,8 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **Where to confirm** | The helper's menu (**Run** / **Reject**), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
 | **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). |
 | **Re-checked when you confirm** | It refuses if the tool has gone, its permission level has changed, or the proposal expired. Two confirmations at once can't both run. |
+| **History** | `groot history` (or **History…** in the helper's menu) lists everything Groot changed, oldest first: reminders set or cancelled, to-dos added, ticked off or removed, facts remembered or forgotten, fields typed into, and holds you confirmed. `--days N` looks back up to `GROOT_RETENTION_DAYS`; the menu shows the last 24 hours. |
+| **History keeps no text** | For writes that ran without asking, Groot logs only the kind of change, when, and the id of what changed. The text is looked up live, so a reminder you cancelled, a to-do you finished or a fact you made Groot forget shows as "(no longer listed)": forgetting really forgets. Fills show only "Typed into a field". Confirmed holds show what ran, from the proposal you confirmed. Entries are deleted after `GROOT_RETENTION_DAYS`. |
 | **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory) and `local_input` (text the helper types into your focused field, never submitted) run straight away. `reversible_write` and `irreversible_write` need confirmation. `physical` (devices) needs confirmation and is refused after reading other people's text. Memory and to-dos are also refused after reading other people's text. |
 
 ## 9. Briefings, alerts and other scheduled jobs
@@ -180,7 +183,7 @@ All need `GROOT_SCHEDULER_ENABLED=true`. Any job can be run now with
 | **Briefing covers the gap** | Mail since the last briefing that was sent (or the last day). |
 | **Mail alerts** | Every `GROOT_ALERT_INTERVAL_MINUTES` (10; 0 turns it off): one notification per message an `alert` rule caught, sender and subject only, each message once. No model involved. |
 | **Reminders** | Reminders and to-do nudges, checked every minute ([section 5](#5-reminders-and-to-dos)). |
-| **Nightly clean-up** | At 03:00, deletes old alert records and old proposals (after `GROOT_RETENTION_DAYS`). |
+| **Nightly clean-up** | At 03:00, deletes old alert records, old proposals and old history entries (after `GROOT_RETENTION_DAYS`). |
 | **Sleep-friendly** | A run missed while the Mac slept fires once on wake, not once per missed run. A failing job never stops the others. |
 
 ## 10. Notification channels
@@ -239,6 +242,7 @@ test.
 | `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
+| `history` | What Groot changed (`--days N`, default 7; `--json`). |
 | `todos` | Lists your open to-dos (`--json` for the helper). |
 | `todo-done <id>` | Marks a to-do done. |
 | `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
@@ -259,6 +263,7 @@ Local only, and every route except `/health` needs the bearer token from
 | `POST /conversation/reset` | The next question starts fresh. |
 | `GET /actions` | Pending proposals. |
 | `POST /actions/{id}/confirm` · `/reject` | Decide one. |
+| `GET /history?days=N` | What Groot changed in the last N days (default 7, up to `GROOT_RETENTION_DAYS`). |
 | `GET /todos` | Open to-dos. |
 | `POST /todos/{id}/done` | Mark one done. |
 | `POST /jobs/{job}/run` | Run a scheduled job now. |
@@ -280,7 +285,7 @@ readable only by you.
 
 | File | What's in it |
 | --- | --- |
-| `groot.db` | Usage log, pending proposals, alert records, briefing records. |
+| `groot.db` | Usage log, pending proposals, history (kinds and ids only), alert records, briefing records. |
 | `reminders.db` | Your reminders. |
 | `todos.db` | Your to-dos. |
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
@@ -293,8 +298,8 @@ readable only by you.
 The usage log keeps counts and ids only: never questions, answers, mail,
 screen contents, fills, facts or to-dos (only whether a screen was sent and
 whether a question was a follow-up).
-Mail-derived records and proposals are deleted after `GROOT_RETENTION_DAYS`
-(30).
+Mail-derived records, proposals and history entries are deleted after
+`GROOT_RETENTION_DAYS` (30).
 
 ## 18. Safety and privacy
 

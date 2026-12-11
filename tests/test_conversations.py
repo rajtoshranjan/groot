@@ -17,6 +17,7 @@ from groot.llm.base import ModelTurn
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.request_log import RequestLog
+from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ServerSpec
 from tests.conftest import IST, ScriptedProvider, ScriptedSession, text_turn, tool_turn
@@ -66,7 +67,9 @@ async def test_a_follow_up_continues_the_same_session(settings: Settings) -> Non
     # Arrange
     provider = ScriptedProvider(settings, [text_turn("Two meetings."), text_turn("At 3.")])
     async with ToolHub(servers()) as hub:
-        loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=4)
+        loop = AgentLoop(
+            provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=4
+        )
         talk = loop.start("")
 
         # Act
@@ -91,7 +94,9 @@ async def test_a_follow_up_stays_tainted_after_reading_mail(settings: Settings) 
     ]
     provider = ScriptedProvider(settings, turns)
     async with ToolHub(servers()) as hub:
-        loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=4)
+        loop = AgentLoop(
+            provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=4
+        )
         talk = loop.start("")
 
         # Act
@@ -111,7 +116,9 @@ async def test_a_screen_in_a_follow_up_taints_the_conversation(settings: Setting
     provider = ScriptedProvider(settings, [text_turn("Hi."), text_turn("It's an inbox.")])
     screen = ScreenCapture(app="Mail", title="Inbox", text="hello")
     async with ToolHub(servers()) as hub:
-        loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=4)
+        loop = AgentLoop(
+            provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=4
+        )
         talk = loop.start("")
         await loop.run("hi", talk, now=NOW, request_id="r1")
         assert not talk.state.read_untrusted

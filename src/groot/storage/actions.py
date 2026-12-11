@@ -30,6 +30,7 @@ class PendingAction:
     tainted: bool  # proposed in a run that had read untrusted content
     status: ActionStatus
     result: str | None = None
+    decided_at: datetime | None = None
 
     def describe(self) -> str:
         """The exact action, shown in full."""
@@ -91,6 +92,15 @@ class ActionStore:
         ).fetchall()
         return [_from_row(r) for r in rows]
 
+    def executed_since(self, cutoff: datetime) -> list[PendingAction]:
+        """Confirmed writes that ran, oldest first."""
+        rows = self._conn.execute(
+            "SELECT * FROM pending_actions WHERE status = ? AND decided_at >= ? "
+            "ORDER BY decided_at",
+            (ActionStatus.EXECUTED.value, cutoff.isoformat()),
+        ).fetchall()
+        return [_from_row(r) for r in rows]
+
     def decide(
         self, action_id: str, status: ActionStatus, now: datetime, result: str | None = None
     ) -> bool:
@@ -122,4 +132,5 @@ def _from_row(row: sqlite3.Row) -> PendingAction:
         tainted=bool(row["tainted"]),
         status=ActionStatus(row["status"]),
         result=row["result"],
+        decided_at=datetime.fromisoformat(row["decided_at"]) if row["decided_at"] else None,
     )

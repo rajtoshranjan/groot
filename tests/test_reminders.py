@@ -20,6 +20,7 @@ from groot.servers.todos.server import build_server as build_todos_server
 from groot.servers.todos.store import TodoStore
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
+from groot.storage.writes import WriteLog
 from groot.tools.hub import CallResult, ToolHub
 from tests.conftest import IST, ScriptedProvider, shipped_spec, text_turn, tool_turn
 from tests.test_jobs import RecordingNotifier
@@ -87,7 +88,9 @@ async def test_a_reminder_the_model_sets_runs_without_a_proposal(settings: Setti
 
     # Act
     async with hub_over(store) as hub:
-        loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=3)
+        loop = AgentLoop(
+            provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=3
+        )
         result = await loop.run(
             "remind me to stretch in 2 hours",
             loop.start(""),

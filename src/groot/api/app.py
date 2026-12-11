@@ -4,10 +4,10 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
 from groot.api.auth import read_token, require_token
@@ -15,6 +15,7 @@ from groot.bootstrap import Services, open_services
 from groot.config import Settings
 from groot.core.actions import ActionError, ActionResult
 from groot.core.events import EventResult, JobName, Proposal, TimerEvent, UserMessage
+from groot.core.history import HistoryEntry
 from groot.core.scheduler import Scheduler, schedules_from
 from groot.errors import GrootError, ToolError
 
@@ -29,6 +30,17 @@ class ActionOutcome(BaseModel):
     @classmethod
     def of(cls, result: ActionResult) -> "ActionOutcome":
         return cls(id=result.action.id, status=result.status.value, output=result.output)
+
+
+class HistoryItem(BaseModel):
+    at: datetime
+    what: str
+    detail: str
+    confirmed: bool
+
+    @classmethod
+    def of(cls, entry: HistoryEntry) -> "HistoryItem":
+        return cls(at=entry.at, what=entry.what, detail=entry.detail, confirmed=entry.confirmed)
 
 
 def create_app(settings: Settings, services_factory: ServicesFactory = open_services) -> FastAPI:
@@ -97,6 +109,14 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
             return ActionOutcome.of(svc.actions.reject(action_id, now()))
         except ActionError as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+    @app.get("/history", dependencies=protected)
+    async def history(
+        svc: Svc, days: Annotated[int, Query(ge=1, le=settings.retention_days)] = 7
+    ) -> list[HistoryItem]:
+        """Writes Groot ran in the last `days` days, oldest first."""
+        entries = await svc.history.since(now() - timedelta(days=days))
+        return [HistoryItem.of(e) for e in entries]
 
     @app.get("/todos", dependencies=protected)
     async def list_todos(svc: Svc) -> list[dict[str, Any]]:

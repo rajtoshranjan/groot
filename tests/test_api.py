@@ -14,6 +14,7 @@ from groot.bootstrap import Services
 from groot.config import Settings
 from groot.core.actions import ActionExecutor
 from groot.core.handler import EventHandler
+from groot.core.history import History
 from groot.core.jobs.base import JobResult
 from groot.core.todos import TodoList
 from groot.domain.permissions import PermissionLevel
@@ -25,6 +26,7 @@ from groot.servers.todos.store import TodoStore
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.request_log import RequestLog
+from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ServerSpec
 from tests.conftest import (
@@ -90,12 +92,14 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             (shipped_spec("desk"), build_desk_server()),
         ]
         async with ToolHub(servers) as hub:
-            agent = AgentLoop(provider, hub, store, max_rounds=4)
+            writes = WriteLog(conn)
+            agent = AgentLoop(provider, hub, store, writes=writes, max_rounds=4)
             yield Services(
                 handler=EventHandler(s, agent, log, {"morning_briefing": EchoJob()}),
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
                 todos=TodoList(hub),
+                history=History(hub, writes, store),
             )
 
     create_token(settings.api_token_path)

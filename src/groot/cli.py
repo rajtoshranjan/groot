@@ -180,6 +180,20 @@ def _ask(
     return answer, proposals
 
 
+def cmd_history(settings: Settings, args: argparse.Namespace) -> None:
+    entries: list[dict[str, Any]] = _request(settings, "GET", f"/history?days={args.days}")
+    if args.json:
+        print(json.dumps(entries))
+        return
+    if not entries:
+        print(f"Groot changed nothing in the last {args.days} day(s).")
+    for entry in entries:
+        at = datetime.fromisoformat(entry["at"]).astimezone(settings.tz)
+        what = entry["what"] + (" (you confirmed)" if entry["confirmed"] else "")
+        detail = f": {entry['detail']}" if entry["detail"] else ""
+        print(f"{at:%a %d %b %H:%M}  {what}{detail}")
+
+
 def cmd_new_conversation(settings: Settings, args: argparse.Namespace) -> None:
     _request(settings, "POST", "/conversation/reset")
     print("The next question starts fresh.")
@@ -404,6 +418,9 @@ def _parser() -> argparse.ArgumentParser:
     ask.add_argument("--json", action="store_true", help="print the full result as one JSON line")
     ask.add_argument("--new", action="store_true", help="start fresh, not a follow-up")
     sub.add_parser("new-conversation", help="make the next question start fresh")
+    history = sub.add_parser("history", help="what Groot changed: reminders, to-dos, memory, holds")
+    history.add_argument("--days", type=int, default=7, help="how far back (up to retention)")
+    history.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     actions = sub.add_parser("actions", help="list writes waiting for your confirmation")
     actions.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     sub.add_parser("client-settings", help="settings the macOS helper reads, as JSON")
@@ -438,6 +455,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "notify-test": cmd_notify_test,
     "ask": cmd_ask,
     "new-conversation": cmd_new_conversation,
+    "history": cmd_history,
     "client-settings": cmd_client_settings,
     "actions": cmd_actions,
     "confirm": cmd_confirm,

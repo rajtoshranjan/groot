@@ -22,6 +22,7 @@ from groot.servers.todos.server import build_server as build_todos_server
 from groot.servers.todos.store import TodoStore
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
+from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from tests.conftest import IST, ScriptedProvider, shipped_spec, text_turn, tool_turn
 
@@ -56,7 +57,9 @@ async def ask(
     can_fill: bool = True,
 ) -> tuple[ScriptedProvider, Any]:
     provider = ScriptedProvider(settings, [*(tool_turn(c) for c in calls), text_turn("Done.")])
-    loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=6)
+    loop = AgentLoop(
+        provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=6
+    )
     run = await loop.run(
         "q",
         loop.start(""),

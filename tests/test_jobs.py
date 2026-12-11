@@ -12,6 +12,7 @@ from groot.notify.base import Notifier, NullNotifier
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.proactive import ProactiveLog
+from groot.storage.writes import Write, WriteLog
 from groot.tools.hub import ToolHub
 from tests.conftest import IST, ScriptedProvider, rules_server, shipped_spec, text_turn
 
@@ -132,12 +133,16 @@ async def test_alerts_do_nothing_without_a_channel() -> None:
     assert result.summary == "No notification channel configured."
 
 
-async def test_purge_drops_old_mail_derived_rows() -> None:
+async def test_purge_drops_old_mail_derived_rows_and_history() -> None:
     # Arrange
     conn = connect(None)
-    log, actions = ProactiveLog(conn), ActionStore(conn)
+    log, actions, writes = ProactiveLog(conn), ActionStore(conn), WriteLog(conn)
     now = datetime.now(IST)
     old = now - timedelta(days=31)
+    for moment in (old, now):
+        writes.record(
+            Write(moment, "r", "reminders__create_reminder", PermissionLevel.PRIVATE_WRITE, "a1")
+        )
     log.mark_alerted("m-old", old)
     log.mark_alerted("m-new", now)
     for moment in (old, now):
@@ -151,8 +156,10 @@ async def test_purge_drops_old_mail_derived_rows() -> None:
         )
 
     # Act
-    result = await PurgeJob(log=log, actions=actions, retention=timedelta(days=30)).run(now)
+    purge = PurgeJob(log=log, actions=actions, writes=writes, retention=timedelta(days=30))
+    result = await purge.run(now)
 
     # Assert
-    assert result.summary == "Purged 1 alert record(s) and 1 action(s)."
+    assert result.summary == "Purged 1 alert record(s), 1 action(s) and 1 history entry."
+    assert [w.created_at for w in writes.since(old)] == [now]
     assert log.already_alerted(["m-old", "m-new"]) == {"m-new"}

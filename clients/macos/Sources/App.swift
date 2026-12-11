@@ -318,6 +318,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(item("Ask by typing…", #selector(typeQuestion)))
         menu.addItem(item("New Conversation", #selector(newConversation)))
         menu.addItem(item("To-dos…", #selector(showTodos)))
+        menu.addItem(item("History…", #selector(showHistory)))
         let buddyItem = item("Show Buddy While Working", #selector(toggleBuddy))
         buddyItem.state = buddy?.isEnabled == true ? .on : .off
         menu.addItem(buddyItem)
@@ -342,6 +343,18 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func typeQuestion() { askTyped() }
     @objc private func showTodos() { todoPanel.toggle() }
+
+    /// What Groot changed in the last day: reminders, to-dos, memory, fills and holds.
+    @objc private func showHistory() {
+        Task {
+            let output = await Groot.run(["history", "--days", "1"])
+            if output.status == 0 {
+                show(title: "What Groot did in the last 24 hours", text: output.stdout)
+            } else {
+                fail(output.error)
+            }
+        }
+    }
 
     /// The next question starts fresh instead of following up on the last answer.
     @objc private func newConversation() {

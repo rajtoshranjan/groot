@@ -16,6 +16,7 @@ from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.rules.sources import InMemoryHoldCalendar
 from groot.storage.actions import ActionStatus, ActionStore
 from groot.storage.database import connect
+from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from tests.conftest import IST, ScriptedProvider, rules_server, shipped_spec, text_turn, tool_turn
 
@@ -44,7 +45,7 @@ async def propose_hold(settings: Settings, hub: ToolHub, store: ActionStore) -> 
     provider = ScriptedProvider(
         settings, [tool_turn(("rules__create_hold", args)), text_turn("Confirm?")]
     )
-    loop = AgentLoop(provider, hub, store, max_rounds=4)
+    loop = AgentLoop(provider, hub, store, writes=WriteLog(connect(None)), max_rounds=4)
     run = await loop.run(
         "block 10-11 tomorrow", loop.start(""), now=datetime.now(IST), request_id="r1"
     )
@@ -152,7 +153,7 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
         )
 
         # Act
-        loop = AgentLoop(provider, hub, store, max_rounds=4)
+        loop = AgentLoop(provider, hub, store, writes=WriteLog(connect(None)), max_rounds=4)
         run = await loop.run("q", loop.start(""), now=datetime.now(IST), request_id="r1")
 
         # Assert
@@ -194,14 +195,14 @@ async def test_memory_from_a_clean_run_is_saved_straight_away(
         )
 
         # Act
-        loop = AgentLoop(provider, hub, store, max_rounds=4)
+        loop = AgentLoop(provider, hub, store, writes=WriteLog(connect(None)), max_rounds=4)
         run = await loop.run(
             "Ariel is my manager", loop.start(""), now=datetime.now(IST), request_id="r1"
         )
 
     # Assert
     assert run.proposals == []
-    assert provider.outcomes[0].content == "Noted: Ariel is my manager"
+    assert json.loads(provider.outcomes[0].content)["noted"] == "Ariel is my manager"
     text = profile.read_text()
     assert "- Name: Raj" in text
     assert "## Learned\n- Ariel is my manager (added " in text

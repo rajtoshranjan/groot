@@ -72,6 +72,18 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE request_log ADD COLUMN followup INTEGER NOT NULL DEFAULT 0;
     """,
+    # 7: writes that ran without asking, by kind and id, for `groot history`. Never text.
+    """
+    CREATE TABLE write_log (
+        id          TEXT PRIMARY KEY,
+        created_at  TEXT NOT NULL,
+        request_id  TEXT NOT NULL,
+        tool        TEXT NOT NULL,
+        permission  TEXT NOT NULL,
+        ref         TEXT
+    );
+    CREATE INDEX write_log_created ON write_log (created_at);
+    """,
 )
 
 

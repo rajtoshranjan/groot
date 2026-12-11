@@ -1,3 +1,4 @@
+import json
 from datetime import date
 from pathlib import Path
 
@@ -36,8 +37,12 @@ async def test_remember_does_not_save_a_fact_twice(tmp_path: Path) -> None:
     again = await call(profile, "remember", fact="i prefer  meetings after 11")
 
     # Assert
-    assert first == ("Noted: I prefer meetings after 11", False)
-    assert again == ("Already remembered: i prefer meetings after 11", False)
+    fact_id = json.loads(first[0])["id"]
+    assert json.loads(first[0]) == {"noted": "I prefer meetings after 11", "id": fact_id}
+    assert json.loads(again[0]) == {
+        "already_remembered": "i prefer meetings after 11",
+        "id": fact_id,  # the same fact, whatever its case
+    }
     assert learned_facts(profile) == ["I prefer meetings after 11"]
 
 
@@ -105,4 +110,7 @@ async def test_list_memories(tmp_path: Path) -> None:
     content, is_error = await call(profile, "list_memories")
 
     # Assert
-    assert not is_error and '"I like tea"' in content
+    assert not is_error
+    (fact,) = json.loads(content)["facts"]
+    assert fact["fact"] == "I like tea"
+    assert len(fact["id"]) == 10

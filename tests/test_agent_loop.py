@@ -9,6 +9,7 @@ from groot.domain.permissions import PermissionLevel
 from groot.llm.base import ModelTurn, StopReason, Usage
 from groot.storage.actions import ActionStatus, ActionStore
 from groot.storage.database import connect
+from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ServerSpec
 from tests.conftest import IST, ScriptedProvider, text_turn, tool_turn
@@ -62,7 +63,9 @@ def servers() -> list[tuple[ServerSpec, MCPServer]]:
 async def run(settings: Settings, turns: list[ModelTurn]) -> tuple[ScriptedProvider, AgentRun]:
     provider = ScriptedProvider(settings, turns)
     async with ToolHub(servers()) as hub:
-        loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=4)
+        loop = AgentLoop(
+            provider, hub, ActionStore(connect(None)), writes=WriteLog(connect(None)), max_rounds=4
+        )
         result = await loop.run("question", loop.start("- Name: Raj"), now=NOW, request_id="r1")
     return provider, result
 

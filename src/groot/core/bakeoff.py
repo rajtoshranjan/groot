@@ -16,6 +16,7 @@ from groot.llm.base import BaseLLMProvider, Usage
 from groot.memory.profile import load_profile
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
+from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 
 
@@ -41,13 +42,16 @@ async def run_bakeoff(
     providers: list[BaseLLMProvider],
     questions: list[str],
 ) -> list[Answer]:
-    # Proposals made during the comparison go to a throwaway database.
-    actions = ActionStore(connect(None))
+    # Proposals and the write log during the comparison go to a throwaway database.
+    scratch = connect(None)
+    actions, writes = ActionStore(scratch), WriteLog(scratch)
     profile = load_profile(settings.profile_path)
     answers: list[Answer] = []
     for question in questions:
         for provider in providers:
-            loop = AgentLoop(provider, hub, actions, max_rounds=settings.max_tool_rounds)
+            loop = AgentLoop(
+                provider, hub, actions, writes=writes, max_rounds=settings.max_tool_rounds
+            )
             started = time.monotonic()
             try:
                 run = await loop.run(
