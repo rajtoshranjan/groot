@@ -18,6 +18,7 @@ def printed(capsys: pytest.CaptureFixture[str], settings: Settings) -> dict[str,
 def test_helper_starts_the_service_and_ocp_on_this_mac(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
+    # Arrange
     settings = Settings(
         timezone="Asia/Kolkata",
         data_dir=tmp_path,
@@ -26,7 +27,12 @@ def test_helper_starts_the_service_and_ocp_on_this_mac(
         voice_locale="hi-IN",
         _env_file=None,
     )
-    assert printed(capsys, settings) == {
+
+    # Act
+    data = printed(capsys, settings)
+
+    # Assert
+    assert data == {
         "voice_locale": "hi-IN",
         "service_health_url": "http://127.0.0.1:8765/health",
         "start_service": True,
@@ -39,6 +45,7 @@ def test_helper_starts_the_service_and_ocp_on_this_mac(
 def test_nothing_to_start_for_a_remote_service_or_another_provider(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
+    # Arrange
     settings = Settings(
         timezone="Asia/Kolkata",
         data_dir=tmp_path,
@@ -46,7 +53,11 @@ def test_nothing_to_start_for_a_remote_service_or_another_provider(
         service_url="https://groot-box.example.ts.net",
         _env_file=None,
     )
+
+    # Act
     data = printed(capsys, settings)
+
+    # Assert
     assert data["start_service"] is False
     assert data["ocp_health_url"] is None
     assert data["service_health_url"] == "https://groot-box.example.ts.net/health"

@@ -58,25 +58,39 @@ async def holds_tomorrow(hub: ToolHub) -> list[str]:
 
 async def test_hold_runs_only_after_confirmation(settings: Settings, tmp_path: Path) -> None:
     async with stack(tmp_path / "profile.md") as (hub, store):
+        # Arrange
         action_id = await propose_hold(settings, hub, store)
-        assert await holds_tomorrow(hub) == []
-
         executor = ActionExecutor(hub, store, ttl=TTL)
+        holds_before = await holds_tomorrow(hub)
+
+        # Act
         result = await executor.confirm(action_id, datetime.now(IST))
+
+        # Assert
+        assert holds_before == []
         assert result.status is ActionStatus.EXECUTED
         assert json.loads(result.output)["created"]["title"] == "Hold: Focus: budget"
         assert await holds_tomorrow(hub) == ["Hold: Focus: budget"]
 
+        # Act & Assert
         with pytest.raises(ActionError, match="already executed"):
             await executor.confirm(action_id, datetime.now(IST))
 
 
 async def test_expired_action_cannot_run(settings: Settings, tmp_path: Path) -> None:
     async with stack(tmp_path / "profile.md") as (hub, store):
+        # Arrange
         action_id = await propose_hold(settings, hub, store)
         executor = ActionExecutor(hub, store, ttl=TTL)
         later = datetime.now(IST) + TTL + timedelta(seconds=1)
-        assert executor.pending(later) == []
+
+        # Act
+        pending = executor.pending(later)
+
+        # Assert
+        assert pending == []
+
+        # Act & Assert
         with pytest.raises(ActionError, match="expired"):
             await executor.confirm(action_id, later)
         assert await holds_tomorrow(hub) == []
@@ -84,6 +98,7 @@ async def test_expired_action_cannot_run(settings: Settings, tmp_path: Path) -> 
 
 async def test_tool_errors_are_reported_as_failed(tmp_path: Path) -> None:
     async with stack(tmp_path / "profile.md") as (hub, store):
+        # Arrange
         action = store.propose(
             request_id="r1",
             tool="rules__create_hold",
@@ -92,12 +107,17 @@ async def test_tool_errors_are_reported_as_failed(tmp_path: Path) -> None:
             tainted=False,
             now=datetime.now(IST),
         )
+
+        # Act
         result = await ActionExecutor(hub, store, ttl=TTL).confirm(action.id, datetime.now(IST))
+
+        # Assert
         assert result.status is ActionStatus.FAILED
 
 
 async def test_permission_change_blocks_a_stored_action(tmp_path: Path) -> None:
     async with stack(tmp_path / "profile.md") as (hub, store):
+        # Arrange
         action = store.propose(
             request_id="r1",
             tool="rules__create_hold",
@@ -106,7 +126,11 @@ async def test_permission_change_blocks_a_stored_action(tmp_path: Path) -> None:
             tainted=False,
             now=datetime.now(IST),
         )
+
+        # Act
         result = await ActionExecutor(hub, store, ttl=TTL).confirm(action.id, datetime.now(IST))
+
+        # Assert
         assert result.status is ActionStatus.FAILED
         assert "permission" in result.output
 
@@ -116,6 +140,7 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
 ) -> None:
     profile = tmp_path / "profile.md"
     async with stack(profile) as (hub, store):
+        # Arrange
         provider = ScriptedProvider(
             settings,
             [
@@ -124,11 +149,17 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
                 text_turn("ok"),
             ],
         )
+
+        # Act
         run = await AgentLoop(provider, hub, store, max_rounds=4).run(
             "q", now=datetime.now(IST), profile="", request_id="r1"
         )
+
+        # Assert
         assert run.proposals == []
         assert provider.outcomes[-1].content.startswith("Denied")
+
+        # Arrange
         # Even a tainted proposal smuggled into the store is refused at confirm time.
         smuggled = store.propose(
             request_id="r1",
@@ -138,7 +169,11 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
             tainted=True,
             now=datetime.now(IST),
         )
+
+        # Act
         result = await ActionExecutor(hub, store, ttl=TTL).confirm(smuggled.id, datetime.now(IST))
+
+        # Assert
         assert result.status is ActionStatus.REJECTED
     assert not profile.exists()
 
@@ -146,6 +181,7 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
 async def test_memory_from_a_clean_run_is_saved_straight_away(
     settings: Settings, tmp_path: Path
 ) -> None:
+    # Arrange
     profile = tmp_path / "profile.md"
     profile.write_text("# Profile\n\n- Name: Raj\n")
     async with stack(profile) as (hub, store):
@@ -156,9 +192,13 @@ async def test_memory_from_a_clean_run_is_saved_straight_away(
                 text_turn("Noted: Ariel is your manager."),
             ],
         )
+
+        # Act
         run = await AgentLoop(provider, hub, store, max_rounds=4).run(
             "Ariel is my manager", now=datetime.now(IST), profile="", request_id="r1"
         )
+
+    # Assert
     assert run.proposals == []
     assert provider.outcomes[0].content == "Noted: Ariel is my manager"
     text = profile.read_text()

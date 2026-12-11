@@ -19,4 +19,11 @@ from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
     ],
 )
 def test_policy(level: PermissionLevel, tainted: bool, expected: Decision) -> None:
-    assert decide(level, RunState(read_untrusted=tainted)) is expected
+    # Arrange
+    state = RunState(read_untrusted=tainted)
+
+    # Act
+    decision = decide(level, state)
+
+    # Assert
+    assert decision is expected

@@ -26,14 +26,25 @@ async def call(tool: str, **arguments: str) -> tuple[bool, str]:
 
 
 async def test_lists_both_tools() -> None:
+    # Arrange
     server = build_server(tz=IST, calendar=FixtureCalendarSource(FIXTURE, IST))
+
+    # Act
     async with Client(server) as client:
         names = sorted(t.name for t in (await client.list_tools()).tools)
+
+    # Assert
     assert names == ["find_events", "schedule"]
 
 
 async def test_schedule_tomorrow_applies_rulebook() -> None:
-    is_error, text = await call("schedule", start=local(1), end=local(2))
+    # Arrange
+    start, end = local(1), local(2)
+
+    # Act
+    is_error, text = await call("schedule", start=start, end=end)
+
+    # Assert
     assert not is_error
     payload = json.loads(text)
     titles = [e["title"] for e in payload["events"]]
@@ -45,12 +56,24 @@ async def test_schedule_tomorrow_applies_rulebook() -> None:
 
 
 async def test_free_slot_question_sees_overlapping_events() -> None:
-    _, text = await call("schedule", start=local(1, 15), end=local(1, 17))
+    # Arrange
+    start, end = local(1, 15), local(1, 17)
+
+    # Act
+    _, text = await call("schedule", start=start, end=end)
+
+    # Assert
     assert [e["title"] for e in json.loads(text)["events"]] == ["Design review: onboarding flow"]
 
 
 async def test_find_events_by_person() -> None:
-    _, text = await call("find_events", query="ariel", start=local(0, 12), end=local(30))
+    # Arrange
+    start, end = local(0, 12), local(30)
+
+    # Act
+    _, text = await call("find_events", query="ariel", start=start, end=end)
+
+    # Assert
     titles = [e["title"] for e in json.loads(text)["events"]]
     assert titles == ["Design review: onboarding flow", "1:1 Ariel"]
 
@@ -66,6 +89,9 @@ async def test_find_events_by_person() -> None:
 async def test_bad_ranges_are_reported_to_the_model(
     arguments: dict[str, str], message: str
 ) -> None:
+    # Act
     is_error, text = await call("schedule", **arguments)
+
+    # Assert
     assert is_error
     assert message in text

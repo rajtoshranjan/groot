@@ -15,4 +15,8 @@ from groot.voice.speaker import speakable
     ],
 )
 def test_answers_are_read_without_markup(answer: str, spoken: str) -> None:
-    assert speakable(answer) == spoken
+    # Act
+    result = speakable(answer)
+
+    # Assert
+    assert result == spoken

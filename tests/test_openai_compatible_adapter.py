@@ -57,6 +57,7 @@ def provider(
 
 
 async def test_tool_round_trip_replays_the_whole_transcript(tmp_path: Path) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     tool_call = {
         "id": "call_1",
@@ -79,9 +80,14 @@ async def test_tool_round_trip_replays_the_whole_transcript(tmp_path: Path) -> N
         ],
         sent,
     ).open_session(system="be brief", tools=TOOLS)
-
     llm.add_user_text("tomorrow?")
+
+    # Act
     first = await llm.complete()
+    llm.add_tool_outcomes([ToolOutcome("call_1", "no events", is_error=False)])
+    second = await llm.complete()
+
+    # Assert
     assert first.stop is StopReason.TOOL_USE
     (call,) = first.tool_calls
     assert (call.id, call.name, call.arguments) == (
@@ -90,11 +96,7 @@ async def test_tool_round_trip_replays_the_whole_transcript(tmp_path: Path) -> N
         {"start": "2026-12-10T00:00:00"},
     )
     assert first.usage == Usage(input_tokens=40, output_tokens=20, cache_read_tokens=60)
-
-    llm.add_tool_outcomes([ToolOutcome("call_1", "no events", is_error=False)])
-    second = await llm.complete()
     assert (second.text, second.stop) == ("Standup at 10.", StopReason.END)
-
     one, two = (s["body"] for s in sent)
     assert sent[0]["url"] == "http://127.0.0.1:3456/v1/chat/completions"
     assert one["model"] == "claude-opus-5-5"
@@ -111,13 +113,19 @@ async def test_tool_round_trip_replays_the_whole_transcript(tmp_path: Path) -> N
 
 
 async def test_no_tools_means_no_tools_field(tmp_path: Path) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     reply = completion({"role": "assistant", "content": "Quiet day."})
     llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent).open_session(
         system="s", tools=[]
     )
     llm.add_user_text("brief me")
-    assert (await llm.complete()).text == "Quiet day."
+
+    # Act
+    result = await llm.complete()
+
+    # Assert
+    assert result.text == "Quiet day."
     assert "tools" not in sent[0]["body"]
 
 
@@ -128,20 +136,31 @@ async def test_no_tools_means_no_tools_field(tmp_path: Path) -> None:
 async def test_stop_reasons(
     tmp_path: Path, finish_reason: str, refusal: str | None, stop: StopReason
 ) -> None:
+    # Arrange
     message = {"role": "assistant", "content": "x", "refusal": refusal}
     reply = completion(message, finish_reason)
     llm = provider(tmp_path, [httpx2.Response(200, json=reply)], []).open_session(
         system="s", tools=[]
     )
     llm.add_user_text("hi")
-    assert (await llm.complete()).stop is stop
+
+    # Act
+    result = await llm.complete()
+
+    # Assert
+    assert result.stop is stop
 
 
 async def test_structured_output(tmp_path: Path) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     reply = completion({"role": "assistant", "content": '{"decisions": []}'})
     llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent)
+
+    # Act
     result = await llm.complete_structured(system="s", prompt="p", schema={"type": "object"})
+
+    # Assert
     assert result.data == {"decisions": []}
     body = sent[0]["body"]
     assert body["response_format"]["type"] == "json_schema"
@@ -149,13 +168,17 @@ async def test_structured_output(tmp_path: Path) -> None:
 
 
 async def test_structured_refusal_is_an_error(tmp_path: Path) -> None:
+    # Arrange
     reply = completion({"role": "assistant", "content": None, "refusal": "could not comply"})
     llm = provider(tmp_path, [httpx2.Response(200, json=reply)], [])
+
+    # Act & Assert
     with pytest.raises(LLMError, match="structured"):
         await llm.complete_structured(system="s", prompt="p", schema={"type": "object"})
 
 
 async def test_server_down_is_an_llm_error(tmp_path: Path) -> None:
+    # Arrange
     def refuse(request: httpx2.Request) -> httpx2.Response:
         raise httpx2.ConnectError("connection refused")
 
@@ -169,42 +192,56 @@ async def test_server_down_is_an_llm_error(tmp_path: Path) -> None:
         system="s", tools=[]
     )
     llm.add_user_text("hi")
+
+    # Act & Assert
     with pytest.raises(LLMError, match="Could not reach"):
         await llm.complete()
 
 
 def test_registered_and_defaults_to_local_ocp(tmp_path: Path) -> None:
-    built = build_provider(settings_for(tmp_path), "openai_compatible")
+    # Arrange
+    settings = settings_for(tmp_path)
+
+    # Act
+    built = build_provider(settings, "openai_compatible")
+
+    # Assert
     assert built.model == "claude-opus-5-5"
-    assert settings_for(tmp_path).compat_base_url == "http://127.0.0.1:3456/v1"
+    assert settings.compat_base_url == "http://127.0.0.1:3456/v1"
 
 
 @pytest.mark.parametrize(
-    ("url", "ok"),
-    [
-        ("http://127.0.0.1:3456/v1/", True),
-        ("http://localhost:3456/v1", True),
-        ("https://llm.example/v1", True),
-        ("http://192.168.1.5:3456/v1", False),
-        ("http://box.tail1234.ts.net/v1", False),
-    ],
+    "url",
+    ["http://127.0.0.1:3456/v1/", "http://localhost:3456/v1", "https://llm.example/v1"],
 )
-def test_plain_http_only_to_this_machine(tmp_path: Path, url: str, ok: bool) -> None:
-    if ok:
-        assert not settings_for(tmp_path, compat_base_url=url).compat_base_url.endswith("/")
-    else:
-        with pytest.raises(ValidationError, match="compat_base_url"):
-            settings_for(tmp_path, compat_base_url=url)
+def test_base_url_allowed_and_trailing_slash_stripped(tmp_path: Path, url: str) -> None:
+    # Act
+    settings = settings_for(tmp_path, compat_base_url=url)
+
+    # Assert
+    assert not settings.compat_base_url.endswith("/")
+
+
+@pytest.mark.parametrize("url", ["http://192.168.1.5:3456/v1", "http://box.tail1234.ts.net/v1"])
+def test_plain_http_only_to_this_machine(tmp_path: Path, url: str) -> None:
+    # Act & Assert
+    with pytest.raises(ValidationError, match="compat_base_url"):
+        settings_for(tmp_path, compat_base_url=url)
 
 
 async def test_a_screenshot_is_an_image_url_part(tmp_path: Path) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     reply = completion({"role": "assistant", "content": "A login page."})
     llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent).open_session(
         system="s", tools=[]
     )
     llm.add_user_text("what is this?", ImageInput("image/png", "AAAA"))
+
+    # Act
     await llm.complete()
+
+    # Assert
     assert sent[0]["body"]["messages"][1]["content"] == [
         {"type": "text", "text": "what is this?"},
         {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},

@@ -114,25 +114,36 @@ def auth(settings: Settings) -> dict[str, str]:
 
 
 def test_health_needs_no_token(client: TestClient) -> None:
-    assert client.get("/health").json() == {"status": "ok"}
+    # Act
+    response = client.get("/health")
+
+    # Assert
+    assert response.json() == {"status": "ok"}
 
 
 @pytest.mark.parametrize("header", [None, "Bearer wrong", "Basic abc", "Bearer ünïcode"])
 def test_events_require_the_token(client: TestClient, header: str | None) -> None:
+    # Arrange
     # Sent as latin-1 bytes, the way a misbehaving client could.
     headers = {b"Authorization": header.encode("latin-1")} if header else {}
+
+    # Act
     response = client.post("/events", json={"text": "hi"}, headers=headers)
+
+    # Assert
     assert response.status_code == 401
 
 
 def test_event_is_answered_and_logged(client: TestClient, settings: Settings) -> None:
+    # Act
     response = client.post(
         "/events", json={"text": "ping?", "client": "helper"}, headers=auth(settings)
     )
+
+    # Assert
     assert response.status_code == 200
     body = response.json()
     assert (body["answer"], body["outcome"]) == ("pong!", "ok")
-
     conn = connect(settings.db_path)
     row = conn.execute("SELECT * FROM request_log").fetchone()
     assert row["client"] == "helper"
@@ -146,13 +157,20 @@ def test_event_is_answered_and_logged(client: TestClient, settings: Settings) ->
 
 
 def test_rejects_invalid_event(client: TestClient, settings: Settings) -> None:
+    # Act
     response = client.post("/events", json={"text": ""}, headers=auth(settings))
+
+    # Assert
     assert response.status_code == 422
 
 
 def test_model_failure_is_logged_and_returned_as_502(settings: Settings) -> None:
+    # Arrange
     with build_client(settings, FailingProvider(settings, [])) as failing:
+        # Act
         response = failing.post("/events", json={"text": "hi"}, headers=auth(settings))
+
+    # Assert
     assert response.status_code == 502
     assert "Anthropic" in response.json()["detail"]
     row = connect(settings.db_path).execute("SELECT outcome FROM request_log").fetchone()
@@ -160,9 +178,14 @@ def test_model_failure_is_logged_and_returned_as_502(settings: Settings) -> None
 
 
 def test_weekly_stats(client: TestClient, settings: Settings) -> None:
+    # Arrange
     client.post("/events", json={"text": "ping?"}, headers=auth(settings))
     now = datetime.now(settings.tz)
+
+    # Act
     (week,) = RequestLog(connect(settings.db_path)).weekly_stats(since=now, until=now)
+
+    # Assert
     assert (week.requests, week.self_started) == (1, 1)
 
 
@@ -178,33 +201,52 @@ def propose_alarm(settings: Settings) -> tuple[TestClient, dict[str, Any]]:
 
 
 def test_write_is_proposed_then_runs_only_on_confirm(settings: Settings) -> None:
+    # Arrange
     NOTES.clear()
     test_client, body = propose_alarm(settings)
     try:
         (proposal,) = body["proposals"]
-        assert proposal["arguments"] == {"at": "07:00"}
-        assert NOTES == []
+        notes_before = list(NOTES)
+
+        # Act
         listed = test_client.get("/actions", headers=auth(settings)).json()
+
+        # Assert
+        assert proposal["arguments"] == {"at": "07:00"}
+        assert notes_before == []
         assert [p["id"] for p in listed] == [proposal["id"]]
 
+        # Act
         done = test_client.post(f"/actions/{proposal['id']}/confirm", headers=auth(settings))
+
+        # Assert
         assert done.json()["status"] == "executed"
         assert NOTES == ["07:00"]
+
+        # Act
         again = test_client.post(f"/actions/{proposal['id']}/confirm", headers=auth(settings))
+        remaining = test_client.get("/actions", headers=auth(settings)).json()
+
+        # Assert
         assert again.status_code == 409
-        assert test_client.get("/actions", headers=auth(settings)).json() == []
+        assert remaining == []
     finally:
         test_client.__exit__(None, None, None)
 
 
 def test_rejected_write_never_runs(settings: Settings) -> None:
+    # Arrange
     NOTES.clear()
     test_client, body = propose_alarm(settings)
     try:
         action_id = body["proposals"][0]["id"]
+
+        # Act
         rejected = test_client.post(f"/actions/{action_id}/reject", headers=auth(settings))
-        assert rejected.json()["status"] == "rejected"
         confirm = test_client.post(f"/actions/{action_id}/confirm", headers=auth(settings))
+
+        # Assert
+        assert rejected.json()["status"] == "rejected"
         assert confirm.status_code == 409
         assert NOTES == []
     finally:
@@ -212,48 +254,76 @@ def test_rejected_write_never_runs(settings: Settings) -> None:
 
 
 def test_actions_need_the_token(client: TestClient) -> None:
-    assert client.get("/actions").status_code == 401
-    assert client.post("/actions/x/confirm").status_code == 401
+    # Act
+    listed = client.get("/actions")
+    confirmed = client.post("/actions/x/confirm")
+
+    # Assert
+    assert listed.status_code == 401
+    assert confirmed.status_code == 401
 
 
 def test_job_runs_on_demand_and_is_logged(client: TestClient, settings: Settings) -> None:
+    # Act
     response = client.post("/jobs/morning_briefing/run", headers=auth(settings))
+
+    # Assert
     assert response.json()["answer"] == "briefing sent"
     row = connect(settings.db_path).execute("SELECT * FROM request_log").fetchone()
     assert (row["client"], row["event_type"]) == ("timer", "timer:morning_briefing")
+
+
+def test_unknown_job_is_rejected(client: TestClient, settings: Settings) -> None:
+    # Act
     unknown = client.post("/jobs/nope/run", headers=auth(settings))
+
+    # Assert
     assert unknown.status_code == 422
 
 
 def test_todos_can_be_listed_and_ticked_off(settings: Settings) -> None:
+    # Arrange
     provider = ScriptedProvider(
         settings,
         [tool_turn(("todos__add_todo", {"text": "send Ariel the deck"})), text_turn("Added.")],
     )
     with build_client(settings, provider) as client:
         client.post("/events", json={"text": "I'll send Ariel the deck"}, headers=auth(settings))
+
+        # Act
         (todo,) = client.get("/todos", headers=auth(settings)).json()
+
+        # Assert
         assert (todo["text"], todo["due"], todo["overdue"]) == ("send Ariel the deck", None, False)
 
+        # Act
         done = client.post(f"/todos/{todo['id']}/done", headers=auth(settings))
-        assert done.status_code == 204
-        assert client.get("/todos", headers=auth(settings)).json() == []
+        remaining = client.get("/todos", headers=auth(settings)).json()
         again = client.post(f"/todos/{todo['id']}/done", headers=auth(settings))
+        unauthenticated = client.get("/todos")
+
+        # Assert
+        assert done.status_code == 204
+        assert remaining == []
         assert again.status_code == 404
-        assert client.get("/todos").status_code == 401
+        assert unauthenticated.status_code == 401
 
 
 def test_a_fill_comes_back_and_the_log_keeps_only_a_screen_flag(settings: Settings) -> None:
+    # Arrange
     provider = ScriptedProvider(
         settings, [tool_turn(("desk__fill_field", {"text": "Thu 10-12"})), text_turn("Filled.")]
     )
     screen = {"app": "Mail", "title": "Re: slots", "text": "When are you free Thursday?"}
     with build_client(settings, provider) as client:
+        # Act
         body = client.post(
             "/events",
             json={"text": "fill my Thursday slots", "screen": screen, "can_fill": True},
             headers=auth(settings),
         ).json()
+
+    # Assert
     assert body["client_actions"] == [{"kind": "fill", "text": "Thu 10-12"}]
     row = connect(settings.db_path).execute("SELECT * FROM request_log").fetchone()
     assert row["screen"] == 1

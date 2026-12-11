@@ -59,6 +59,7 @@ def session(
 
 
 async def test_tool_round_trip_wire_format(settings: Settings) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     tool_reply = message(
         [
@@ -77,16 +78,21 @@ async def test_tool_round_trip_wire_format(settings: Settings) -> None:
     )
     llm.add_user_text("am I free?")
 
+    # Act
     first = await llm.complete()
+
+    # Assert
     assert first.stop is StopReason.TOOL_USE
     (call,) = first.tool_calls
     assert (call.id, call.name, call.arguments) == ("tu_1", "rules__schedule", {"a": 1})
     assert first.usage == Usage(100, 20, 80, 0)
 
+    # Act
     llm.add_tool_outcomes([ToolOutcome("tu_1", "[]")])
     second = await llm.complete()
-    assert (second.text, second.stop) == ("Free.", StopReason.END)
 
+    # Assert
+    assert (second.text, second.stop) == ("Free.", StopReason.END)
     body = sent[1]["body"]
     assert body["model"] == "claude-opus-5-5"
     assert body["output_config"] == {"effort": "medium"}
@@ -103,9 +109,12 @@ async def test_tool_round_trip_wire_format(settings: Settings) -> None:
 
 
 async def test_api_errors_become_llm_errors(settings: Settings) -> None:
+    # Arrange
     error = {"type": "error", "error": {"type": "authentication_error", "message": "bad key"}}
     llm = session(settings, [httpx2.Response(401, json=error)], [])
     llm.add_user_text("hi")
+
+    # Act & Assert
     with pytest.raises(LLMError, match="credentials"):
         await llm.complete()
 
@@ -126,29 +135,42 @@ def no_credentials(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
 async def test_no_credentials_at_all(
     settings: Settings, no_credentials: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    # Arrange
     # A machine that never ran `ant auth login`.
     no_credentials.delenv("ANTHROPIC_CONFIG_DIR", raising=False)
     no_credentials.setenv("HOME", os.fspath(tmp_path))
     no_credentials.setenv("XDG_CONFIG_HOME", os.fspath(tmp_path / ".config"))
+    llm = bare_session(settings)
+
+    # Act & Assert
     with pytest.raises(LLMError, match="No Anthropic credentials"):
-        await bare_session(settings).complete()
+        await llm.complete()
 
 
 async def test_broken_profile(
     settings: Settings, no_credentials: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    # Arrange
     no_credentials.setenv("ANTHROPIC_CONFIG_DIR", os.fspath(tmp_path / "missing"))
     no_credentials.setenv("ANTHROPIC_PROFILE", "work")
+    llm = bare_session(settings)
+
+    # Act & Assert
     with pytest.raises(LLMError, match="unusable"):
-        await bare_session(settings).complete()
+        await llm.complete()
 
 
 async def test_a_screenshot_goes_before_the_question(settings: Settings) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     reply = message([{"type": "text", "text": "A login page."}], "end_turn")
     llm = session(settings, [httpx2.Response(200, json=reply)], sent)
     llm.add_user_text("what is this?", ImageInput("image/jpeg", "AAAA"))
+
+    # Act
     await llm.complete()
+
+    # Assert
     assert sent[0]["body"]["messages"][0]["content"] == [
         {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "AAAA"}},
         {"type": "text", "text": "what is this?"},

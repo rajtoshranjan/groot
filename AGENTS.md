@@ -111,11 +111,37 @@ uv run mypy
 Tests never call a real model or Google: use `ScriptedProvider` from
 `tests/conftest.py` and in-process MCP servers (`ToolHub([(spec, MCPServer)])`).
 
+### Test Structure: Arrange, Act, Assert
+
+Every test body has up to three sections, each opened by a comment and separated
+by a blank line:
+
+```python
+def test_rejects_non_loopback_host(tmp_path: Path) -> None:
+    # Arrange
+    host = "0.0.0.0"
+
+    # Act & Assert
+    with pytest.raises(ValidationError, match="loopback"):
+        make(tmp_path, host=host)
+```
+
+- `# Arrange`: inputs, fakes and state. Leave it out when there is nothing to set up.
+- `# Act`: the one behaviour under test, usually one call or one `await`. A test
+  that needs two acts is two tests, unless the second act is the point (for
+  example confirming an action twice).
+- `# Assert`: every check on the result. Never assert inside Arrange, and never
+  set up inside Assert.
+- `# Act & Assert`: only for `pytest.raises`, where the two cannot be separated.
+- Setup shared by several tests goes into a fixture or a helper, not copied.
+  Helpers and fixtures carry no section comments.
+- Name the test after the behaviour (`test_expired_action_cannot_run`), not the function.
+
 ---
 
 ## Pre-Completion Checklist
 
-- [ ] Tests added or updated; `pytest`, `ruff` and `mypy` pass
+- [ ] Tests added or updated in Arrange / Act / Assert form; `pytest`, `ruff` and `mypy` pass
 - [ ] Business logic in the right layer (see `docs/architecture.md`)
 - [ ] New tools registered with an explicit permission level
 - [ ] Nothing new reaches the model or the log that the security invariants forbid

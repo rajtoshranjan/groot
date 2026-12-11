@@ -70,6 +70,7 @@ TOOLS = [ToolSpec(name="rules__schedule", description="d", input_schema={"type":
 
 
 async def test_tool_round_trip_chains_responses(tmp_path: Path) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     call = {
         "type": "function_call",
@@ -87,18 +88,19 @@ async def test_tool_round_trip_chains_responses(tmp_path: Path) -> None:
         ],
         sent,
     ).open_session(system="be brief", tools=TOOLS)
-
     llm.add_user_text("tomorrow?")
+
+    # Act
     first = await llm.complete()
+    llm.add_tool_outcomes([ToolOutcome("call_1", "nope", is_error=True)])
+    second = await llm.complete()
+
+    # Assert
     assert first.stop is StopReason.TOOL_USE
     (tool_call,) = first.tool_calls
     assert (tool_call.id, tool_call.arguments) == ("call_1", {"start": "2026-12-10T00:00:00"})
     assert first.usage == Usage(input_tokens=40, output_tokens=20, cache_read_tokens=60)
-
-    llm.add_tool_outcomes([ToolOutcome("call_1", "nope", is_error=True)])
-    second = await llm.complete()
     assert (second.text, second.stop) == ("Standup at 10.", StopReason.END)
-
     one, two = sent
     assert one["instructions"] == "be brief"
     assert one["tools"][0]["name"] == "rules__schedule"
@@ -110,46 +112,66 @@ async def test_tool_round_trip_chains_responses(tmp_path: Path) -> None:
 
 
 async def test_incomplete_response_maps_to_max_tokens(tmp_path: Path) -> None:
+    # Arrange
     reply = response([message("partial")], rid="r", status="incomplete")
     llm = provider(tmp_path, [httpx2.Response(200, json=reply)], []).open_session(
         system="s", tools=[]
     )
     llm.add_user_text("hi")
-    assert (await llm.complete()).stop is StopReason.MAX_TOKENS
+
+    # Act
+    result = await llm.complete()
+
+    # Assert
+    assert result.stop is StopReason.MAX_TOKENS
 
 
 async def test_structured_output(tmp_path: Path) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     reply = response([message('{"decisions": []}')], rid="r")
     llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent)
+
+    # Act
     result = await llm.complete_structured(system="s", prompt="p", schema={"type": "object"})
+
+    # Assert
     assert result.data == {"decisions": []}
     assert sent[0]["text"]["format"]["type"] == "json_schema"
 
 
 async def test_api_errors_become_llm_errors(tmp_path: Path) -> None:
+    # Arrange
     error = {"error": {"message": "bad key", "type": "invalid_request_error", "code": None}}
     llm = provider(tmp_path, [httpx2.Response(401, json=error)], []).open_session(
         system="s", tools=[]
     )
     llm.add_user_text("hi")
+
+    # Act & Assert
     with pytest.raises(LLMError, match="credentials"):
         await llm.complete()
 
 
 def test_needs_a_model_name(settings: Settings) -> None:
+    # Act & Assert
     with pytest.raises(ConfigError, match="GROOT_OPENAI_MODEL"):
         OpenAIProvider(settings)
 
 
 async def test_a_screenshot_is_an_input_image(tmp_path: Path) -> None:
+    # Arrange
     sent: list[dict[str, Any]] = []
     reply = response([message("A login page.")], rid="r")
     llm = provider(tmp_path, [httpx2.Response(200, json=reply)], sent).open_session(
         system="s", tools=[]
     )
     llm.add_user_text("what is this?", ImageInput("image/jpeg", "AAAA"))
+
+    # Act
     await llm.complete()
+
+    # Assert
     assert sent[0]["input"][0]["content"] == [
         {"type": "input_text", "text": "what is this?"},
         {"type": "input_image", "image_url": "data:image/jpeg;base64,AAAA", "detail": "auto"},

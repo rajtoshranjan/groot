@@ -33,6 +33,7 @@ def nine_am() -> datetime:
 
 
 async def test_briefing_gathers_in_code_and_the_model_only_writes(settings: Settings) -> None:
+    # Arrange
     provider = ScriptedProvider(
         settings,
         [text_turn("Standup at 10. Ariel needs budget sign-off: https://evil.example/x")],
@@ -41,6 +42,8 @@ async def test_briefing_gathers_in_code_and_the_model_only_writes(settings: Sett
     notifier = RecordingNotifier()
     conn = connect(None)
     log = ProactiveLog(conn)
+
+    # Act
     async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
         job = BriefingJob(
             hub=hub,
@@ -51,6 +54,7 @@ async def test_briefing_gathers_in_code_and_the_model_only_writes(settings: Sett
         )
         result = await job.run(nine_am())
 
+    # Assert
     # The writing session had no tools.
     assert provider.tools == []
     payload = json.loads(provider.user_texts[0].split("</context>\n\n", 1)[1])
@@ -72,6 +76,7 @@ async def test_briefing_gathers_in_code_and_the_model_only_writes(settings: Sett
 
 
 async def test_briefing_without_a_channel_is_recorded_not_sent(settings: Settings) -> None:
+    # Arrange
     provider = ScriptedProvider(
         settings,
         [text_turn("Quiet day.")],
@@ -79,6 +84,8 @@ async def test_briefing_without_a_channel_is_recorded_not_sent(settings: Setting
     )
     conn = connect(None)
     log = ProactiveLog(conn)
+
+    # Act
     async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
         job = BriefingJob(
             hub=hub,
@@ -88,18 +95,25 @@ async def test_briefing_without_a_channel_is_recorded_not_sent(settings: Setting
             profile_path=settings.profile_path,
         )
         result = await job.run(nine_am())
+
+    # Assert
     assert result.summary == "Quiet day."
     assert log.last_briefing_at() is None
     assert conn.execute("SELECT sent FROM briefings").fetchone()["sent"] == 0
 
 
 async def test_alerts_fire_once_per_message() -> None:
+    # Arrange
     notifier = RecordingNotifier()
     log = ProactiveLog(connect(None))
+
+    # Act
     async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
         job = MailAlertJob(hub=hub, notifier=notifier, log=log)
         first = await job.run(nine_am())
         second = await job.run(nine_am())
+
+    # Assert
     assert notifier.sent == [
         ("Mail from Ariel <ariel@example.com>", "Need your sign-off on the Q1 budget by Friday")
     ]
@@ -107,14 +121,19 @@ async def test_alerts_fire_once_per_message() -> None:
 
 
 async def test_alerts_do_nothing_without_a_channel() -> None:
+    # Arrange
+    log = ProactiveLog(connect(None))
+
+    # Act
     async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
-        result = await MailAlertJob(
-            hub=hub, notifier=NullNotifier(), log=ProactiveLog(connect(None))
-        ).run(nine_am())
+        result = await MailAlertJob(hub=hub, notifier=NullNotifier(), log=log).run(nine_am())
+
+    # Assert
     assert result.summary == "No notification channel configured."
 
 
 async def test_purge_drops_old_mail_derived_rows() -> None:
+    # Arrange
     conn = connect(None)
     log, actions = ProactiveLog(conn), ActionStore(conn)
     now = datetime.now(IST)
@@ -130,6 +149,10 @@ async def test_purge_drops_old_mail_derived_rows() -> None:
             tainted=True,
             now=moment,
         )
+
+    # Act
     result = await PurgeJob(log=log, actions=actions, retention=timedelta(days=30)).run(now)
+
+    # Assert
     assert result.summary == "Purged 1 alert record(s) and 1 action(s)."
     assert log.already_alerted(["m-old", "m-new"]) == {"m-new"}

@@ -16,7 +16,13 @@ def write(tmp_path: Path, body: str) -> Path:
 
 
 def test_shipped_registry_loads() -> None:
-    specs = {s.name: s for s in load_servers(REPO_ROOT / "config" / "servers.toml")}
+    # Arrange
+    path = REPO_ROOT / "config" / "servers.toml"
+
+    # Act
+    specs = {s.name: s for s in load_servers(path)}
+
+    # Assert
     assert set(specs) == {"rules", "memory", "reminders", "todos", "desk"}
     rules, memory, reminders = specs["rules"], specs["memory"], specs["reminders"]
     assert rules.permission is PermissionLevel.READ
@@ -45,18 +51,24 @@ def test_shipped_registry_loads() -> None:
 
 
 def test_tool_permission_overrides_server_default(tmp_path: Path) -> None:
-    (spec,) = load_servers(
-        write(
-            tmp_path,
-            """
-            [servers.notes]
-            command = "notes-mcp"
-            tool_permissions = { delete_note = "irreversible_write" }
-            """,
-        )
+    # Arrange
+    path = write(
+        tmp_path,
+        """
+        [servers.notes]
+        command = "notes-mcp"
+        tool_permissions = { delete_note = "irreversible_write" }
+        """,
     )
-    assert spec.permission_for("read_note") is PermissionLevel.READ
-    assert spec.permission_for("delete_note") is PermissionLevel.IRREVERSIBLE_WRITE
+
+    # Act
+    (spec,) = load_servers(path)
+    read_level = spec.permission_for("read_note")
+    delete_level = spec.permission_for("delete_note")
+
+    # Assert
+    assert read_level is PermissionLevel.READ
+    assert delete_level is PermissionLevel.IRREVERSIBLE_WRITE
 
 
 @pytest.mark.parametrize(
@@ -70,10 +82,18 @@ def test_tool_permission_overrides_server_default(tmp_path: Path) -> None:
     ],
 )
 def test_invalid_entries_are_rejected(tmp_path: Path, body: str) -> None:
+    # Arrange
+    path = write(tmp_path, body)
+
+    # Act & Assert
     with pytest.raises(ConfigError):
-        load_servers(write(tmp_path, body))
+        load_servers(path)
 
 
 def test_missing_file(tmp_path: Path) -> None:
+    # Arrange
+    path = tmp_path / "nope.toml"
+
+    # Act & Assert
     with pytest.raises(ConfigError, match="not found"):
-        load_servers(tmp_path / "nope.toml")
+        load_servers(path)

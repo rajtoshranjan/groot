@@ -23,7 +23,13 @@ async def call(tool: str, arguments: dict[str, Any]) -> tuple[bool, Any]:
 
 
 async def test_digest_shows_only_what_the_rulebook_lets_through() -> None:
-    is_error, payload = await call("mail_digest", {"since": since(1)})
+    # Arrange
+    arguments = {"since": since(1)}
+
+    # Act
+    is_error, payload = await call("mail_digest", arguments)
+
+    # Assert
     assert not is_error
     ids = {m["id"]: m["verdict"] for m in payload["messages"]}
     assert ids == {
@@ -40,24 +46,48 @@ async def test_digest_shows_only_what_the_rulebook_lets_through() -> None:
 
 
 async def test_digest_refuses_more_than_14_days() -> None:
-    is_error, text = await call("mail_digest", {"since": since(15)})
+    # Arrange
+    arguments = {"since": since(15)}
+
+    # Act
+    is_error, text = await call("mail_digest", arguments)
+
+    # Assert
     assert is_error
     assert "14 days" in text
 
 
 async def test_scan_includes_ignored_mail_with_its_rule() -> None:
-    _, payload = await call("mail_scan", {"since": since(1)})
+    # Arrange
+    arguments = {"since": since(1)}
+
+    # Act
+    _, payload = await call("mail_scan", arguments)
+
+    # Assert
     rules = {m["id"]: m["rule"] for m in payload["messages"]}
     assert rules["m-otp"] == "sensitive"
     assert rules["m-injection"] is None
 
 
 async def test_lookup_returns_messages_in_order_asked() -> None:
-    _, payload = await call("mail_lookup", {"message_ids": ["m-sam-review", "m-otp"]})
+    # Arrange
+    arguments = {"message_ids": ["m-sam-review", "m-otp"]}
+
+    # Act
+    _, payload = await call("mail_lookup", arguments)
+
+    # Assert
     assert [m["id"] for m in payload["messages"]] == ["m-sam-review", "m-otp"]
     assert payload["messages"][1]["verdict"] == "ignore"
 
 
 async def test_lookup_caps_batch_size() -> None:
-    is_error, _ = await call("mail_lookup", {"message_ids": [f"m{i}" for i in range(101)]})
+    # Arrange
+    arguments = {"message_ids": [f"m{i}" for i in range(101)]}
+
+    # Act
+    is_error, _ = await call("mail_lookup", arguments)
+
+    # Assert
     assert is_error

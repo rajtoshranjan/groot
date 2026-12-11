@@ -68,7 +68,13 @@ async def run(settings: Settings, turns: list[ModelTurn]) -> tuple[ScriptedProvi
 
 
 async def test_answers_after_tool_use_and_sums_usage(settings: Settings) -> None:
-    provider, result = await run(settings, [tool_turn(("notes__count", {})), text_turn("3 notes")])
+    # Arrange
+    turns = [tool_turn(("notes__count", {})), text_turn("3 notes")]
+
+    # Act
+    provider, result = await run(settings, turns)
+
+    # Assert
     assert result.answer == "3 notes"
     assert result.outcome is Outcome.OK
     assert result.tools_called == ["notes__count"]
@@ -79,9 +85,13 @@ async def test_answers_after_tool_use_and_sums_usage(settings: Settings) -> None
 
 
 async def test_write_becomes_a_proposal_and_does_not_run(settings: Settings) -> None:
-    provider, result = await run(
-        settings, [tool_turn(("notes__add", {"text": "x"})), text_turn("Confirm to add it.")]
-    )
+    # Arrange
+    turns = [tool_turn(("notes__add", {"text": "x"})), text_turn("Confirm to add it.")]
+
+    # Act
+    provider, result = await run(settings, turns)
+
+    # Assert
     (outcome,) = provider.outcomes
     (proposal,) = result.proposals
     assert f"Proposed as action {proposal.id}. It has NOT run" in outcome.content
@@ -93,23 +103,29 @@ async def test_write_becomes_a_proposal_and_does_not_run(settings: Settings) -> 
 
 
 async def test_proposal_after_untrusted_content_is_marked_tainted(settings: Settings) -> None:
-    _, result = await run(
-        settings,
-        [
-            tool_turn(("mail__latest", {})),
-            tool_turn(("notes__add", {"text": "x"})),
-            text_turn("ok"),
-        ],
-    )
+    # Arrange
+    turns = [
+        tool_turn(("mail__latest", {})),
+        tool_turn(("notes__add", {"text": "x"})),
+        text_turn("ok"),
+    ]
+
+    # Act
+    _, result = await run(settings, turns)
+
+    # Assert
     (proposal,) = result.proposals
     assert proposal.tainted
 
 
 async def test_physical_tool_denied_after_reading_untrusted_content(settings: Settings) -> None:
-    provider, _ = await run(
-        settings,
-        [tool_turn(("mail__latest", {})), tool_turn(("home__unlock", {})), text_turn("No.")],
-    )
+    # Arrange
+    turns = [tool_turn(("mail__latest", {})), tool_turn(("home__unlock", {})), text_turn("No.")]
+
+    # Act
+    provider, _ = await run(settings, turns)
+
+    # Assert
     mail, unlock = provider.outcomes
     assert not mail.is_error
     assert unlock.is_error
@@ -117,25 +133,48 @@ async def test_physical_tool_denied_after_reading_untrusted_content(settings: Se
 
 
 async def test_unknown_tool_is_reported_to_the_model(settings: Settings) -> None:
-    provider, _ = await run(settings, [tool_turn(("nope__x", {})), text_turn("ok")])
+    # Arrange
+    turns = [tool_turn(("nope__x", {})), text_turn("ok")]
+
+    # Act
+    provider, _ = await run(settings, turns)
+
+    # Assert
     assert provider.outcomes[0].is_error
     assert "Unknown tool" in provider.outcomes[0].content
 
 
 async def test_stops_after_max_rounds(settings: Settings) -> None:
-    _, result = await run(settings, [tool_turn(("notes__count", {}))] * 4)
+    # Arrange
+    turns = [tool_turn(("notes__count", {}))] * 4
+
+    # Act
+    _, result = await run(settings, turns)
+
+    # Assert
     assert result.outcome is Outcome.MAX_ROUNDS
     assert result.answer
 
 
 async def test_refusal_gets_a_plain_answer(settings: Settings) -> None:
+    # Arrange
     refusal = ModelTurn(text="", stop=StopReason.REFUSAL, usage=Usage())
+
+    # Act
     _, result = await run(settings, [refusal])
+
+    # Assert
     assert result.outcome is Outcome.REFUSED
     assert result.answer == "I can't help with that one."
 
 
 async def test_tool_list_is_sorted_for_caching(settings: Settings) -> None:
-    provider, _ = await run(settings, [text_turn("hi")])
+    # Arrange
+    turns = [text_turn("hi")]
+
+    # Act
+    provider, _ = await run(settings, turns)
+
+    # Assert
     names = [t.name for t in provider.tools]
     assert names == sorted(names)

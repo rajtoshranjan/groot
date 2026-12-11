@@ -16,19 +16,40 @@ def at(day: int, hour: int, minute: int = 0) -> datetime:
     return datetime(2026, 12, day, hour, minute, tzinfo=IST)
 
 
-def test_daily_schedule_is_today_if_still_ahead_else_tomorrow() -> None:
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        (at(9, 6), at(9, 7, 30)),
+        (at(9, 7, 30), at(10, 7, 30)),
+        (at(9, 23), at(10, 7, 30)),
+    ],
+)
+def test_daily_schedule_is_today_if_still_ahead_else_tomorrow(
+    now: datetime, expected: datetime
+) -> None:
+    # Arrange
     briefing = Schedule("morning_briefing", daily_at=time(7, 30))
-    assert briefing.next_after(at(9, 6)) == at(9, 7, 30)
-    assert briefing.next_after(at(9, 7, 30)) == at(10, 7, 30)
-    assert briefing.next_after(at(9, 23)) == at(10, 7, 30)
+
+    # Act
+    result = briefing.next_after(now)
+
+    # Assert
+    assert result == expected
 
 
 def test_interval_schedule() -> None:
+    # Arrange
     alerts = Schedule("mail_alerts", every=timedelta(minutes=10))
-    assert alerts.next_after(at(9, 6)) == at(9, 6, 10)
+
+    # Act
+    result = alerts.next_after(at(9, 6))
+
+    # Assert
+    assert result == at(9, 6, 10)
 
 
 def test_schedules_from_settings(tmp_path: Path) -> None:
+    # Arrange
     settings = Settings(
         timezone="Asia/Kolkata",
         data_dir=tmp_path,
@@ -36,16 +57,25 @@ def test_schedules_from_settings(tmp_path: Path) -> None:
         alert_interval_minutes=0,
         _env_file=None,
     )
+
+    # Act
     jobs = {s.job: s for s in schedules_from(settings)}
+
+    # Assert
     assert set(jobs) == {"purge", "morning_briefing"}
     assert jobs["morning_briefing"].daily_at == time(6, 45)
 
 
 def test_reminders_are_checked_only_with_a_channel(tmp_path: Path) -> None:
+    # Arrange
     settings = Settings(
         timezone="Asia/Kolkata", data_dir=tmp_path, notify_channel="macos", _env_file=None
     )
+
+    # Act
     jobs = {s.job: s for s in schedules_from(settings)}
+
+    # Assert
     assert jobs["reminders"].every == timedelta(minutes=1)
 
 
@@ -61,6 +91,7 @@ class FakeClock:
 
 
 async def test_runs_jobs_on_time_and_survives_a_failing_job() -> None:
+    # Arrange
     clock = FakeClock(at(9, 7, 0))
     fired: list[tuple[str, datetime]] = []
 
@@ -81,8 +112,12 @@ async def test_runs_jobs_on_time_and_survives_a_failing_job() -> None:
         sleep=clock.sleep,
         clock=clock,
     )
+
+    # Act
     with pytest.raises(SystemExit):
         await scheduler.run()
+
+    # Assert
     assert fired == [
         ("mail_alerts", at(9, 7, 10)),
         ("mail_alerts", at(9, 7, 20)),
@@ -93,6 +128,7 @@ async def test_runs_jobs_on_time_and_survives_a_failing_job() -> None:
 
 
 async def test_missed_runs_fire_once_after_sleep() -> None:
+    # Arrange
     clock = FakeClock(at(9, 7, 0))
     fired: list[datetime] = []
     naps = 0
@@ -111,7 +147,11 @@ async def test_missed_runs_fire_once_after_sleep() -> None:
     scheduler = Scheduler(
         fire, [Schedule("morning_briefing", daily_at=time(7, 30))], IST, sleep=sleep, clock=clock
     )
+
+    # Act
     with pytest.raises(SystemExit):
         await scheduler.run()
+
+    # Assert
     # One catch-up run on waking, then back on the daily rhythm.
     assert fired == [at(10, 9, 0), at(11, 7, 30)]

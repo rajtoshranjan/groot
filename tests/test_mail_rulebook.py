@@ -38,16 +38,29 @@ def write(tmp_path: Path, body: str) -> Path:
     ],
 )
 def test_example_rulebook(message: MailMessage, verdict: Verdict, rule: str | None) -> None:
-    triaged = load_mail_rulebook(RULEBOOK_EXAMPLE).classify(message)
+    # Arrange
+    rulebook = load_mail_rulebook(RULEBOOK_EXAMPLE)
+
+    # Act
+    triaged = rulebook.classify(message)
+
+    # Assert
     assert (triaged.verdict, triaged.rule) == (verdict, rule)
 
 
 def test_domain_rule_does_not_match_lookalike_domain() -> None:
-    triaged = load_mail_rulebook(RULEBOOK_EXAMPLE).classify(mail("eve@notexample.com"))
+    # Arrange
+    rulebook = load_mail_rulebook(RULEBOOK_EXAMPLE)
+
+    # Act
+    triaged = rulebook.classify(mail("eve@notexample.com"))
+
+    # Assert
     assert triaged.verdict is Verdict.JUDGE
 
 
 def test_every_field_set_must_match(tmp_path: Path) -> None:
+    # Arrange
     rulebook = load_mail_rulebook(
         write(
             tmp_path,
@@ -60,14 +73,27 @@ def test_every_field_set_must_match(tmp_path: Path) -> None:
             """,
         )
     )
-    assert rulebook.classify(mail("a@vendor.example", "Invoice 12")).verdict is Verdict.SURFACE
-    assert rulebook.classify(mail("a@vendor.example", "Lunch?")).verdict is Verdict.JUDGE
+
+    # Act
+    matching = rulebook.classify(mail("a@vendor.example", "Invoice 12"))
+    partial = rulebook.classify(mail("a@vendor.example", "Lunch?"))
+
+    # Assert
+    assert matching.verdict is Verdict.SURFACE
+    assert partial.verdict is Verdict.JUDGE
 
 
 def test_missing_rulebook_means_only_safety_rules(tmp_path: Path) -> None:
-    rulebook = load_mail_rulebook(tmp_path / "absent.toml")
+    # Arrange
+    absent = tmp_path / "absent.toml"
+
+    # Act
+    rulebook = load_mail_rulebook(absent)
+    triaged = rulebook.classify(mail("a@b.example", "OTP 1234"))
+
+    # Assert
     assert rulebook.rules == ()
-    assert rulebook.classify(mail("a@b.example", "OTP 1234")).verdict is Verdict.IGNORE
+    assert triaged.verdict is Verdict.IGNORE
 
 
 @pytest.mark.parametrize(
@@ -83,5 +109,9 @@ def test_missing_rulebook_means_only_safety_rules(tmp_path: Path) -> None:
     ids=["judge-action", "matches-nothing", "unknown-field", "duplicate-name", "bad-toml"],
 )
 def test_invalid_rulebook_is_a_config_error(tmp_path: Path, body: str) -> None:
+    # Arrange
+    path = write(tmp_path, body)
+
+    # Act & Assert
     with pytest.raises(ConfigError):
-        load_mail_rulebook(write(tmp_path, body))
+        load_mail_rulebook(path)
