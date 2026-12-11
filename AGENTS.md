@@ -4,7 +4,7 @@
 
 Groot is a single-user personal assistant. A hotkey sends a question to a local
 service, which answers from the user's calendar (later mail, notes, devices)
-through rules the user owns. Scope, phases and gates: `scope.md`.
+through rules the user owns. Features: `docs/features.md`; guides: `docs/`.
 
 Python 3.13, uv, FastAPI, the MCP Python SDK (2.x), the Anthropic SDK.
 
@@ -95,7 +95,7 @@ fix the cause. Remove unused code instead of commenting it out.
 - `config/` — the server registry, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS hold-to-talk helper (`clients/macos`).
 - `deploy/` — the launchd user service (laptop) and Docker compose (always-on box).
-- `docs/` — architecture, Google setup and one guide per phase.
+- `docs/` — architecture, features, Google setup and one guide per area (mail, voice, always-on, holds).
 - `tests/` — pytest, async tests via the anyio plugin.
 
 ---

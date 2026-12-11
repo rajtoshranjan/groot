@@ -1,4 +1,4 @@
-"""The timer: a second event source (Phase 4). Fires TimerEvents into handle(event).
+"""The timer: a second event source. Fires TimerEvents into handle(event).
 
 A run missed while the machine slept fires once on wake, not once per miss.
 """

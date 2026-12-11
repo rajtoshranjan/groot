@@ -57,19 +57,6 @@ class ProactiveLog:
         ).fetchone()
         return datetime.fromisoformat(row["created_at"]) if row else None
 
-    def briefing_streak(self, today: date) -> int:
-        """Consecutive days up to today with a sent briefing that had a rulebook item."""
-        rows = self._conn.execute(
-            "SELECT DISTINCT local_date FROM briefings WHERE sent = 1 AND rulebook_surfaced > 0"
-        ).fetchall()
-        days = {date.fromisoformat(r["local_date"]) for r in rows}
-        streak = 0
-        day = today
-        while day in days:
-            streak += 1
-            day = date.fromordinal(day.toordinal() - 1)
-        return streak
-
     def purge_mail_derived(self, before: datetime) -> int:
         with self._conn:
             cursor = self._conn.execute(

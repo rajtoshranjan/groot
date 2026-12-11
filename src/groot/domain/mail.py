@@ -19,7 +19,7 @@ class Verdict(StrEnum):
     IGNORE = "ignore"  # dropped by a rule; never reaches the model
     JUDGE = "judge"  # no rule matched; the model decides
     SURFACE = "surface"  # a rule says it always matters
-    ALERT = "alert"  # surface, and notify right away (Phase 4)
+    ALERT = "alert"  # surface, and notify right away
 
 
 class MailMessage(BaseModel):

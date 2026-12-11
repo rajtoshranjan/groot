@@ -1,6 +1,6 @@
-# Phase 4: the always-on box, briefings and alerts
+# The always-on box, briefings and alerts
 
-A sleeping laptop can't brief you at 7:30. This phase moves the service to a
+A sleeping laptop can't brief you at 7:30. This guide moves the service to a
 small always-on machine at home (a mini PC or a Raspberry Pi 5 running Linux),
 adds a timer as a second event source, and sends you two kinds of message:
 
@@ -107,8 +107,3 @@ can stop the laptop's launchd service.
 
 The token sits in the shortcut, so don't share it. Rotate it by deleting
 `api-token` and running `groot init`.
-
-## The done test
-
-`groot stats` prints how many days in a row a briefing went out with at least
-one item your rulebook surfaced. Done is 14, with no manual fixes.

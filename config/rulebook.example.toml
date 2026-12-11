@@ -6,7 +6,7 @@
 #
 # action:  ignore   never reaches the model
 #          surface  always included in answers and briefings
-#          alert    surface, and notify you right away (Phase 4)
+#          alert    surface, and notify you right away
 # Match on any of (every field you set must match):
 #   senders           exact addresses, or "@domain.com" for a whole domain
 #   subject_contains  any of these words or phrases, case-insensitive

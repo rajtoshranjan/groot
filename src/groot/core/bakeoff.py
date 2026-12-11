@@ -1,4 +1,4 @@
-"""The Phase 1 comparison: your questions, asked of each model, side by side.
+"""The model comparison: your questions, asked of each model, side by side.
 
 Runs outside the request log (it isn't real use) and writes a markdown report
 you grade by hand.

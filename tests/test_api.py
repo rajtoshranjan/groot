@@ -125,7 +125,7 @@ def test_events_require_the_token(client: TestClient, header: str | None) -> Non
     assert response.status_code == 401
 
 
-def test_event_is_answered_logged_and_flaggable(client: TestClient, settings: Settings) -> None:
+def test_event_is_answered_and_logged(client: TestClient, settings: Settings) -> None:
     response = client.post(
         "/events", json={"text": "ping?", "client": "helper"}, headers=auth(settings)
     )
@@ -133,16 +133,13 @@ def test_event_is_answered_logged_and_flaggable(client: TestClient, settings: Se
     body = response.json()
     assert (body["answer"], body["outcome"]) == ("pong!", "ok")
 
-    flagged = client.post(f"/requests/{body['request_id']}/only-here", headers=auth(settings))
-    assert flagged.status_code == 204
-    missing = client.post("/requests/nope/only-here", headers=auth(settings))
-    assert missing.status_code == 404
-
-    row = connect(settings.db_path).execute("SELECT * FROM request_log").fetchone()
+    conn = connect(settings.db_path)
+    row = conn.execute("SELECT * FROM request_log").fetchone()
     assert row["client"] == "helper"
     assert row["tools_called"] == '["clock__ping"]'
     assert row["input_tokens"] == 30
-    assert row["only_here"] == 1
+    columns = {c["name"] for c in conn.execute("PRAGMA table_info(request_log)")}
+    assert "only_here" not in columns  # dropped by migration 5
     # Neither the question nor the answer is stored.
     assert "ping?" not in [str(v) for v in tuple(row)]
     assert "pong!" not in [str(v) for v in tuple(row)]
@@ -166,8 +163,7 @@ def test_weekly_stats(client: TestClient, settings: Settings) -> None:
     client.post("/events", json={"text": "ping?"}, headers=auth(settings))
     now = datetime.now(settings.tz)
     (week,) = RequestLog(connect(settings.db_path)).weekly_stats(since=now, until=now)
-    assert week.requests == 1
-    assert week.only_here == 0
+    assert (week.requests, week.self_started) == (1, 1)
 
 
 def propose_alarm(settings: Settings) -> tuple[TestClient, dict[str, Any]]:

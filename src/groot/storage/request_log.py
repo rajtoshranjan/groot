@@ -1,4 +1,4 @@
-"""The request log: every request, measured from day one, for the usage gates."""
+"""The request log: counts and ids for every request, for `groot stats`."""
 
 import json
 import sqlite3
@@ -33,7 +33,6 @@ class WeekStats:
     requests: int
     self_started: int  # everything you asked, as opposed to timers
     voice: int
-    only_here: int
     input_tokens: int
     output_tokens: int
     median_latency_ms: int
@@ -71,20 +70,12 @@ class RequestLog:
                 ),
             )
 
-    def mark_only_here(self, request_id: str) -> bool:
-        """Flag an answer as one your existing assistant couldn't have given."""
-        with self._conn:
-            cursor = self._conn.execute(
-                "UPDATE request_log SET only_here = 1 WHERE id = ?", (request_id,)
-            )
-        return cursor.rowcount == 1
-
     def weekly_stats(self, *, since: datetime, until: datetime) -> list[WeekStats]:
         """One entry per whole week (Monday on) from `since` to `until`, empty weeks included."""
         first_monday = _monday(since.date())
         start = datetime.combine(first_monday, time(), since.tzinfo)
         rows = self._conn.execute(
-            "SELECT created_at, client, only_here, input_tokens, output_tokens, latency_ms "
+            "SELECT created_at, client, input_tokens, output_tokens, latency_ms "
             "FROM request_log WHERE created_at >= ? AND created_at <= ? ORDER BY created_at",
             (start.isoformat(), until.isoformat()),
         ).fetchall()
@@ -105,7 +96,6 @@ class RequestLog:
                 requests=len(items),
                 self_started=sum(r["client"] != TIMER_CLIENT for r in items),
                 voice=sum(r["client"] == "voice" for r in items),
-                only_here=sum(r["only_here"] for r in items),
                 input_tokens=sum(r["input_tokens"] for r in items),
                 output_tokens=sum(r["output_tokens"] for r in items),
                 median_latency_ms=(

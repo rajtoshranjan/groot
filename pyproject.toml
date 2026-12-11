@@ -1,8 +1,11 @@
 [project]
 name = "groot"
 version = "0.1.0"
-description = "A personal assistant that help you with your work."
+description = "A personal assistant you reach with a hotkey: it answers from your calendar and mail through rules you own."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Rajtosh Ranjan" }]
 requires-python = ">=3.13"
 dependencies = [
     "anthropic>=2.18.0",
@@ -13,6 +16,9 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "uvicorn>=0.56.0",
 ]
+
+[project.urls]
+Repository = "https://github.com/rajtoshranjan/groot"
 
 [project.scripts]
 groot = "groot.cli:main"

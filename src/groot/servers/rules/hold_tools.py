@@ -1,4 +1,4 @@
-"""Hold tools (Phase 5): blocks on the assistant-owned calendar, shared with you.
+"""Hold tools: blocks on the assistant-owned calendar, shared with you.
 
 These are writes. The registry marks them reversible_write, so the agent loop
 turns every call into a proposal you must confirm before it runs.

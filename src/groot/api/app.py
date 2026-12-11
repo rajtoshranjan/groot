@@ -74,16 +74,6 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
         except GrootError as exc:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
-    @app.post(
-        "/requests/{request_id}/only-here",
-        dependencies=protected,
-        status_code=status.HTTP_204_NO_CONTENT,
-    )
-    async def mark_only_here(request_id: str, svc: Svc) -> Response:
-        if not svc.request_log.mark_only_here(request_id):
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown request id")
-        return Response(status_code=status.HTTP_204_NO_CONTENT)
-
     @app.get("/actions", dependencies=protected)
     async def list_actions(svc: Svc) -> list[Proposal]:
         return [Proposal.of(a) for a in svc.actions.pending(now())]

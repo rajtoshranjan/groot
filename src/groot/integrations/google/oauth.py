@@ -27,7 +27,7 @@ CALLBACK_PATH = "/oauth2/callback"
 
 CALENDAR_READ = "https://www.googleapis.com/auth/calendar.events.readonly"
 GMAIL_READ = "https://www.googleapis.com/auth/gmail.readonly"
-# Phase 5 only. The assistant account can write only to calendars it owns or
+# Holds only. The assistant account can write only to calendars it owns or
 # has been given write access to; your real calendar is shared read-only.
 CALENDAR_WRITE = "https://www.googleapis.com/auth/calendar.events"
 # Never requested: gmail.modify, gmail.compose, gmail.send.

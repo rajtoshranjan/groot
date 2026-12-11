@@ -1,4 +1,4 @@
-"""OpenAI adapter, for the Phase 1 comparison. The only module that imports the OpenAI SDK.
+"""OpenAI adapter. The only module that imports the OpenAI SDK.
 
 Uses the Responses API. The conversation is kept server-side and chained with
 `previous_response_id`, so each request sends only the new input items.

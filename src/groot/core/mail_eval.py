@@ -1,8 +1,8 @@
-"""The Phase 2 test: does Groot's surface-or-ignore call match yours?
+"""The triage eval: does Groot's surface-or-ignore call match yours?
 
 You label real forwarded mail with `groot label-mail`; this runs the same
 pipeline the briefing uses (rulebook, then model judgement) on those messages
-and counts agreements. Done means at least 27 of 30.
+and counts agreements. Aim for at least 27 of 30.
 """
 
 import json

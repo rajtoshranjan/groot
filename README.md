@@ -11,11 +11,12 @@ and never acts on anything that matters without asking you.
 [![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![macOS 26](https://img.shields.io/badge/macOS-26-000000?logo=apple&logoColor=white)](clients/macos)
 [![MCP](https://img.shields.io/badge/tools-MCP-5A67D8)](docs/architecture.md)
-[![Claude](https://img.shields.io/badge/model-Claude-D97757)](docs/ocp.md)
+[![Claude](https://img.shields.io/badge/model-Claude-D97757)](docs/features.md)
 [![mypy strict](https://img.shields.io/badge/mypy-strict-2A6DB2)](pyproject.toml)
 [![Ruff](https://img.shields.io/badge/lint-ruff-D7FF64?logo=ruff&logoColor=black)](pyproject.toml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Features](#what-it-does) · [Quick start](#quick-start) · [Mac helper](#the-mac-helper) · [Safety](#privacy-and-safety) · [Docs](#documentation)
+[Features](#what-it-does) · [Quick start](#quick-start) · [Mac helper](#the-mac-helper) · [Safety](#privacy-and-safety) · [Docs](#documentation) · [Contributing](#contributing)
 
 </div>
 
@@ -75,10 +76,16 @@ only what passes your rulebook, with no bodies, attachments or links. Details:
 
 ## Quick start
 
+You need [uv](https://docs.astral.sh/uv/) (it fetches Python 3.13) and a model:
+an [Anthropic API key](https://console.anthropic.com/), an OpenAI key, or any
+OpenAI-compatible Chat Completions server. The Mac helper needs macOS 26 on
+Apple silicon; the service itself runs anywhere Python does.
+
 You can try everything before connecting Google: `.env.example` starts on
 sample calendar and mail files.
 
 ```sh
+git clone https://github.com/rajtoshranjan/groot.git && cd groot
 uv sync
 cp .env.example .env          # set GROOT_TIMEZONE
 ant auth login                # Anthropic credentials (or export ANTHROPIC_API_KEY)
@@ -91,16 +98,17 @@ Then edit `~/.groot/profile.md` (who you are, read on every question) and
 `~/.groot/rulebook.toml` (your mail rules).
 
 > [!TIP]
-> No API access? Run Groot on your Claude Pro or Max subscription through OCP:
-> see [docs/ocp.md](docs/ocp.md).
+> Another model? Set `GROOT_LLM_PROVIDER` to `openai` (with `GROOT_OPENAI_MODEL`)
+> or `openai_compatible` (with `GROOT_COMPAT_BASE_URL` and `GROOT_COMPAT_MODEL`)
+> in `.env`. Every setting is in [docs/features.md](docs/features.md).
 
 Connecting your real calendar and mail: [docs/google-setup.md](docs/google-setup.md).
 
 ## The Mac helper
 
 A small menu bar app in [`clients/macos`](clients/macos) (macOS 26, Apple
-silicon). It starts the Groot service (and OCP, if you use it), keeps them
-running, and with **Open at Login** on, everything starts when you log in.
+silicon). It starts the Groot service, keeps it running, and with
+**Open at Login** on, everything starts when you log in.
 
 ```sh
 xcode-select --install          # if swiftc is missing
@@ -124,7 +132,7 @@ keys. The menu also lists writes waiting for you, each shown in full with
 need (Accessibility, Screen Recording). Fills never press Enter, and are
 refused in terminals and password fields.
 
-More: [docs/phase-3-voice.md](docs/phase-3-voice.md).
+More: [docs/voice.md](docs/voice.md).
 
 ## Reminders, to-dos and memory
 
@@ -152,7 +160,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.groot.agent.plist
 ```
 
 Keep FileVault on: `~/.groot` holds your tokens. To run Groot on an always-on
-box with Docker, see [docs/phase-4-always-on.md](docs/phase-4-always-on.md).
+box with Docker, see [docs/always-on.md](docs/always-on.md).
 
 ## Privacy and safety
 
@@ -197,24 +205,9 @@ you set one up.
 | `groot actions` | Lists writes waiting for your confirmation. |
 | `groot confirm <id>` / `groot reject <id>` | Runs exactly the proposed write, or drops it. |
 | `groot run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
-| `groot only-here` | Flags the last answer as one your other assistants couldn't have given. |
-| `groot stats` | Weekly use, voice use, "only here" flags, the go/no-go gate and the briefing streak. |
+| `groot stats` | Weekly use: your questions, voice questions, tokens and typical speed. |
 | `groot label-mail` / `groot eval-mail` | Label real mail, then score Groot's triage against you (target 27 of 30). |
 | `groot bakeoff <questions.txt>` | Asks the same questions of several models, for grading. |
-
-## Roadmap
-
-Groot is built in phases, each with a gate it must pass before the next. The
-plan and the gates are in [scope.md](scope.md).
-
-| Phase | Guide | What you run |
-| --- | --- | --- |
-| 0 · Shadow week | [phase-0-shadow-week.md](docs/phase-0-shadow-week.md) | nothing yet: a log and a decision |
-| 1 · Calendar | [google-setup.md](docs/google-setup.md), [phase-1-model-comparison.md](docs/phase-1-model-comparison.md) | `google-login`, `ask`, `bakeoff` |
-| 2 · Mail and rulebook | [phase-2-mail.md](docs/phase-2-mail.md) | `rules-check`, `label-mail`, `eval-mail`, `stats` |
-| 3 · Voice | [phase-3-voice.md](docs/phase-3-voice.md) | the helper: hold ⌥/, speak, let go |
-| 4 · Always-on, briefings | [phase-4-always-on.md](docs/phase-4-always-on.md) | Docker on the box, `run-job` |
-| 5 · Holds | [phase-5-holds.md](docs/phase-5-holds.md) | `actions`, `confirm`, `reject` |
 
 ## Documentation
 
@@ -222,9 +215,12 @@ plan and the gates are in [scope.md](scope.md).
 | --- | --- |
 | [docs/features.md](docs/features.md) | Every feature and setting, with what it does. |
 | [docs/architecture.md](docs/architecture.md) | Layers, data flow and the security model in code. |
-| [docs/google-setup.md](docs/google-setup.md) | Connecting the assistant's Google account. |
-| [docs/ocp.md](docs/ocp.md) | Running on your Claude subscription. |
-| [scope.md](scope.md) | Purpose, phases, gates and what's out of scope. |
+| [docs/google-setup.md](docs/google-setup.md) | Connecting your calendar and mail through a dedicated Google account. |
+| [docs/mail.md](docs/mail.md) | Writing your mail rulebook and checking Groot's triage (`label-mail`, `eval-mail`). |
+| [docs/voice.md](docs/voice.md) | The Mac helper: voice, languages and spoken answers. |
+| [docs/always-on.md](docs/always-on.md) | Running on a home server with Docker, briefings, alerts, phone access. |
+| [docs/holds.md](docs/holds.md) | Calendar holds, and how a confirmed write works. |
+| [docs/model-comparison.md](docs/model-comparison.md) | Comparing models on your own questions (`bakeoff`). |
 | [AGENTS.md](AGENTS.md) | Conventions for contributors and coding agents. |
 
 ## Development
@@ -239,6 +235,25 @@ uv run mypy            # types (strict)
 Tests never call a real model or Google. Conventions are in
 [AGENTS.md](AGENTS.md).
 
-<div align="center">
-<sub>Groot's seedling icon is drawn by the same code as the buddy; regenerate it with <code>clients/macos/make-icon.sh</code>.</sub>
-</div>
+## Contributing
+
+Issues and pull requests are welcome. Before opening a PR:
+
+- Read [AGENTS.md](AGENTS.md) and [docs/architecture.md](docs/architecture.md).
+  A new capability is a new MCP server plus an entry in
+  [`config/servers.toml`](config/servers.toml) with an explicit permission
+  level, not an edit to the agent loop.
+- Keep the [privacy and safety](#privacy-and-safety) guarantees: no outbound
+  tools for the model, read-only Google scopes, no content in logs.
+- Add tests, and make sure `pytest`, `ruff` and `mypy` pass.
+
+## Security
+
+Groot reads untrusted mail with access to private data, so security reports
+matter. Please report vulnerabilities privately through
+[GitHub security advisories](https://github.com/rajtoshranjan/groot/security/advisories/new),
+not in a public issue.
+
+## License
+
+[MIT](LICENSE)

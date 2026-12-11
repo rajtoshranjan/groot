@@ -216,16 +216,13 @@ test.
 | **Token kept apart** | Only the rules server process holds the Google token. It is refreshed automatically and stored readable only by you. |
 | **Kill switch** | The README lists how to cut Groot off in a minute: remove the share and filters, revoke the app, delete the token. |
 
-## 13. Measuring whether Groot is worth it
+## 13. Measuring and tuning
 
 | Feature | Description |
 | --- | --- |
-| **`groot stats`** | Week by week: questions you started, voice questions, "only here" flags, tokens, typical speed. |
-| **Go/no-go gate** | Pass: 3 weeks in a row with at least 4 of your own questions and 1 "only here" each. Warning: under 2 a week for 2 weeks. Weeks before you started don't count. |
-| **Briefing streak** | Days in a row with a briefing that surfaced something from your rulebook (target: 14). |
+| **`groot stats`** | Week by week: questions you started, voice questions, tokens, typical speed. |
 | **Label your mail** | `groot label-mail --days 7`: mark recent mail surface or ignore with one key each. |
 | **Score the triage** | `groot eval-mail` compares Groot's picks with yours and shows every disagreement with its reason. Target: 27 of 30. |
-| **Shadow week and phases** | One guide per phase in `docs/`, from a week of noting questions (`phase-0`) to holds (`phase-5`). |
 
 ## 14. Command line (`groot`)
 
@@ -237,13 +234,12 @@ test.
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test notification. |
 | `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it; `--screen <file>`, `--fill` and `--json` are for the helper). |
-| `only-here` | Flags the last answer. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
 | `todos` | Lists your open to-dos (`--json` for the helper). |
 | `todo-done <id>` | Marks a to-do done. |
 | `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `reminders` or `purge` now. |
-| `stats` | Weekly usage and the gate (`--weeks N`). |
+| `stats` | Weekly usage (`--weeks N`). |
 | `label-mail` / `eval-mail` | Label mail, then score triage. |
 | `bakeoff <file>` | Compares models. |
 | `client-settings` | Prints the settings the helper needs. |
@@ -257,7 +253,6 @@ Local only, and every route except `/health` needs the bearer token from
 | --- | --- |
 | `GET /health` | Is the service up. |
 | `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture and `can_fill`. Returns the answer, any proposals and any `client_actions` (a fill). |
-| `POST /requests/{id}/only-here` | Flag an answer. |
 | `GET /actions` | Pending proposals. |
 | `POST /actions/{id}/confirm` · `/reject` | Decide one. |
 | `GET /todos` | Open to-dos. |
@@ -270,7 +265,7 @@ Local only, and every route except `/health` needs the bearer token from
 | --- | --- |
 | **The helper (recommended on a Mac)** | Starts and keeps the service and OCP running; with Open at Login, everything starts when you log in. |
 | **launchd** | `deploy/launchd/io.groot.agent.plist` runs the service as a user service without the helper. |
-| **Always-on box** | `deploy/docker/` runs Groot in Docker on a home server, with the scheduler on ([docs/phase-4-always-on.md](phase-4-always-on.md)). |
+| **Always-on box** | `deploy/docker/` runs Groot in Docker on a home server, with the scheduler on ([docs/always-on.md](always-on.md)). |
 | **From your phone** | Through Tailscale (`tailscale serve`, never `funnel`) and an iPhone Shortcut. |
 | **Everything in the repo** | OCP, its token and data live in `.ocp/`; the virtualenv in `.venv/`; the helper build in `clients/macos/build/`. Nothing is installed globally. |
 

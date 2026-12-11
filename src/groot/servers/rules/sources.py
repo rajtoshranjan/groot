@@ -82,7 +82,7 @@ class FixtureMailSource:
 
 @dataclass
 class InMemoryHoldCalendar:
-    """Holds kept in memory, for trying Phase 5 without Google."""
+    """Holds kept in memory, for trying holds without Google."""
 
     tz: ZoneInfo
 

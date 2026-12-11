@@ -26,7 +26,7 @@ JobName = Literal["morning_briefing", "mail_alerts", "purge", "reminders"]
 
 
 class TimerEvent(BaseModel):
-    """Fired by the scheduler (Phase 4), or on demand by `groot run-job`."""
+    """Fired by the scheduler, or on demand by `groot run-job`."""
 
     type: Literal["timer"] = "timer"
     job: JobName

@@ -35,7 +35,7 @@ class Settings(BaseSettings):
 
     llm_provider: str = "anthropic"
     anthropic_model: str = "claude-opus-5-5"
-    openai_model: str = ""  # set when you run the Phase 1 comparison
+    openai_model: str = ""  # set to use or compare OpenAI models
     # Any OpenAI-compatible Chat Completions server, such as OCP on your Claude
     # subscription (docs/ocp.md). Plain http only to this machine.
     compat_base_url: str = "http://127.0.0.1:3456/v1"
@@ -52,13 +52,13 @@ class Settings(BaseSettings):
     fixtures_dir: Path = REPO_ROOT / "config" / "fixtures"
     mail_enabled: bool = True
 
-    # Phase 5: holds on the assistant's own calendar. Needs the calendar.events
+    # Holds on the assistant's own calendar. Needs the calendar.events
     # scope, so turning it on means signing in again.
     holds_enabled: bool = False
     holds_calendar_id: str = "primary"
     action_ttl_minutes: int = 30
 
-    # Phase 4: timers, briefings and alerts. Turn on for the always-on box.
+    # Timers, briefings and alerts. Turn on for the always-on box.
     scheduler_enabled: bool = False
     briefing_time: str = "07:30"  # local HH:MM; empty disables the briefing
     alert_interval_minutes: int = 10  # 0 disables mail alerts
@@ -66,12 +66,12 @@ class Settings(BaseSettings):
     # With the macos channel, a due reminder also chimes and is read aloud.
     reminders_aloud: bool = True
 
-    # Voice (Phase 3): hold ⌥/ in the Groot helper (clients/macos), speak,
+    # Voice: hold ⌥/ in the Groot helper (clients/macos), speak,
     # let go. Recognition is Apple's, on this Mac; answers use the built-in `say`.
     voice_locale: str = "en-IN"  # "hi-IN" for Hindi
     voice_tts_voice: str = ""  # a `say -v` voice, e.g. "Rishi" or "Lekha"; empty: system voice
 
-    # Where briefings and alerts go: one chat you own (docs/phase-4-always-on.md).
+    # Where briefings and alerts go: one chat you own (docs/always-on.md).
     notify_channel: Literal["none", "macos", "telegram", "discord"] = "none"
     telegram_bot_token: SecretStr = SecretStr("")
     telegram_chat_id: str = ""
@@ -97,7 +97,7 @@ class Settings(BaseSettings):
     @classmethod
     def _loopback_only(cls, value: str) -> str:
         # The service must never be reachable from the network. Remote access
-        # (Phase 4) goes through `tailscale serve`, which proxies to loopback.
+        # (the always-on box) goes through `tailscale serve`, which proxies to loopback.
         if value not in LOOPBACK_HOSTS:
             raise ValueError(f"host must be a loopback address, got {value!r}")
         return value
@@ -141,10 +141,6 @@ class Settings(BaseSettings):
     @property
     def api_token_path(self) -> Path:
         return self.data_dir / "api-token"
-
-    @property
-    def last_request_path(self) -> Path:
-        return self.data_dir / "last-request"
 
     @property
     def google_token_path(self) -> Path:
