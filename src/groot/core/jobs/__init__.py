@@ -1,1 +1,1 @@
-"""Jobs: work Groot does on a timer (Phase 4), each fired as a TimerEvent."""
+"""Jobs: work Groot does on a timer, each fired as a TimerEvent."""

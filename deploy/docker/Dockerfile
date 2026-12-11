@@ -1,4 +1,4 @@
-# Groot for the always-on box (Phase 4). Build from the repo root:
+# Groot for the always-on box (docs/always-on.md). Build from the repo root:
 #   docker compose -f deploy/docker/compose.yaml up -d --build
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim
 

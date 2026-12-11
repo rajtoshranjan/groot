@@ -35,7 +35,7 @@ those.
 | `storage/` | SQLite schema and repositories: request log, pending actions, alerts, briefings | domain, llm |
 | `memory/` | Reading `profile.md` | config |
 | `agent/` | The loop, prompts, mail triage | domain, llm, tools, storage |
-| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, gates, evals | agent and everything below it |
+| `core/` | Events, `handle(event)`, jobs, the scheduler, action confirmation, evals | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP | domain, errors |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `reminders`, `todos`, `desk`), each runnable as `python -m` | domain, integrations |
 | `voice/` | Speaking answers aloud with `say` for `groot ask --speak`; recognition lives in the helper | config, errors |
@@ -72,16 +72,16 @@ loop never imports a server or an integration.
    fill into the noted field, at the cursor, without pressing any key. It
    refuses terminals and password fields (`FillRules` in the helper).
 
-## A timer, end to end (Phase 4)
+## A timer, end to end
 
 `core/scheduler.py` fires `TimerEvent`s into the same `handle(event)`. Jobs
 gather data in code through internal read tools (`rules__mail_scan`), triage
-mail with the same `agent/triage.py` the Phase 2 eval measures, and give the
+mail with the same `agent/triage.py` that `groot eval-mail` measures, and give the
 model **no tools at all** when writing a briefing. Code then sends the text,
 stripped of links, to the one recipient you configured. Mail alerts involve no
 model: sender and subject, when an `alert` rule fires.
 
-## A write, end to end (Phase 5)
+## A write, end to end
 
 The model calls `rules__create_hold`. The registry says `reversible_write`, so
 the loop stores a `PendingAction` with the exact arguments and tells the model
@@ -93,7 +93,7 @@ minutes.
 
 ## How to grow it
 
-**A new capability** (notes, home devices, the systems your Phase 0 log named):
+**A new capability** (notes, home devices, any other system):
 write an MCP server, in `servers/<name>/` if it's yours, then register it:
 
 ```toml
@@ -149,5 +149,5 @@ Never edit one that has shipped.
 ## Not built, on purpose
 
 - **Mail drafts.** They need access to your real account, which stays undecided (default: no).
-- **Device control.** After Phase 5, as a separate server marked `physical`.
+- **Device control.** Later, as a separate server marked `physical`.
 - **Reconnecting a crashed MCP server.** Restart the service.

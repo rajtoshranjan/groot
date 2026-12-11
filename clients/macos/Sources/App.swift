@@ -320,7 +320,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let buddyItem = item("Show Buddy While Working", #selector(toggleBuddy))
         buddyItem.state = buddy?.isEnabled == true ? .on : .off
         menu.addItem(buddyItem)
-        menu.addItem(item("Only Groot could answer that", #selector(onlyHere)))
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
@@ -375,13 +374,6 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 fail(output.error)
             }
             await refreshProposals()
-        }
-    }
-
-    @objc private func onlyHere() {
-        Task {
-            let output = await Groot.run(["only-here"])
-            if output.status != 0 { fail(output.error) }
         }
     }
 

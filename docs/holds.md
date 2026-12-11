@@ -1,6 +1,6 @@
-# Phase 5: earned writes (calendar holds)
+# Calendar holds
 
-Groot can now block time, but only on a calendar the assistant account owns
+Groot can block time, but only on a calendar the assistant account owns
 and has shared with you, and only after you confirm each hold. Your real
 calendar stays shared read-only, so it can't be written to at all.
 
@@ -38,19 +38,16 @@ executed: {"created": {...}}
 
 ## Memory
 
-Memory no longer uses this flow (changed Dec 9 2026): say "Ariel is my
-manager" and Groot saves it straight away and says "Noted: …". It's still
-refused outright in any run that read mail, calendar invites or your screen,
+Memory doesn't use this flow: say "Ariel is my manager" and Groot saves it
+straight away and says "Noted: …". It's refused outright in any run that read mail, calendar invites or your screen,
 so nothing other people wrote can become memory. Facts land under "Learned" in
 `profile.md`, where you can edit or delete them, or say "forget that…".
 
 ## Not here: mail drafts
 
-`scope.md` allows drafts only after deciding on real-account access, and the
-default is to stay on the dedicated account. The assistant account's drafts
-would be useless to you, so no draft tool ships.
+Drafts would need access to your real account, and Groot stays on the
+dedicated account. The assistant account's drafts would be useless to you, so
+no draft tool ships.
 
-## The done test
-
-Two weeks of holds with no unwanted change. Every proposal, confirmation and
-rejection is in the `pending_actions` table, with no questions or answers.
+Every proposal, confirmation and rejection is recorded in the `pending_actions`
+table, with no questions or answers.

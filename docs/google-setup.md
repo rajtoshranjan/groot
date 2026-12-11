@@ -29,9 +29,9 @@ Checked against Google's guide on 9 Dec 2026:
 
    | Scope | When |
    | --- | --- |
-   | `calendar.events.readonly` | always (Phases 1–4) |
-   | `gmail.readonly` | with mail on (Phase 2) |
-   | `calendar.events` | only with holds on (Phase 5); replaces the read-only calendar scope |
+   | `calendar.events.readonly` | always, unless holds are on |
+   | `gmail.readonly` | with mail on |
+   | `calendar.events` | only with holds on; replaces the read-only calendar scope |
 
    Never add `gmail.modify`, `gmail.compose` or `gmail.send`.
 5. Clients → Create client → **Web application**:
@@ -58,4 +58,4 @@ run `groot google-login` again afterwards.
 - `invalid token`: the AI-agent box on the OAuth client isn't ticked.
 - `invalid_grant` after a week: the app is still in Testing; publish it and sign in again.
 - `insufficient scope`: you turned on mail or holds without signing in again.
-- The MCP server rejects the account type: `scope.md` says to try the Workspace CLI next. Only `integrations/google/` changes: write another `CalendarSource` or `MailSource`.
+- The MCP server rejects the account type: try the Workspace CLI instead. Only `integrations/google/` changes: write another `CalendarSource` or `MailSource`.

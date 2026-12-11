@@ -1,4 +1,4 @@
-# Phase 3: voice
+# Voice and the Mac helper
 
 Hold a key, ask out loud, let go, hear the answer. No typing, no clicking,
 nothing paid, nothing downloaded beyond what macOS already has.
@@ -53,8 +53,8 @@ clients/macos/build/Groot.app/Contents/MacOS/Groot --transcribe clients/macos/bu
 
 ## Hindi and voices
 
-Set the language you speak with `GROOT_VOICE_LOCALE` (default `en-IN`; `hi-IN`
-for Hindi), then quit and reopen the helper. English (India) uses Apple's
+Set the language you speak with `GROOT_VOICE_LOCALE` (for example `en-US`,
+`en-IN`, or `hi-IN` for Hindi), then quit and reopen the helper. English (India) uses Apple's
 newest recognizer. Hindi uses the dictation recognizer, whose model macOS
 installs only for languages you enable: add Hindi under System Settings →
 Keyboard → Dictation → Languages first.
@@ -63,9 +63,3 @@ Answers are spoken in the system voice. For a different one, list them with
 `say -v '?'` and set `GROOT_VOICE_TTS_VOICE`, for example `Rishi` (English,
 India) or `Lekha` (Hindi). Download more in System Settings → Accessibility →
 Spoken Content → System Voice → Manage Voices.
-
-## The done test
-
-Ask your 10 test questions out loud: each should get the same answer as typed.
-Then use it for a week. `groot stats` has a voice column; done is when it isn't
-zero because you chose it.

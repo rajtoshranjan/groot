@@ -39,7 +39,8 @@ async def test_briefing_gathers_in_code_and_the_model_only_writes(settings: Sett
         structured=[{"decisions": [{"id": "m-injection", "decision": "ignore", "reason": "?"}]}],
     )
     notifier = RecordingNotifier()
-    log = ProactiveLog(connect(None))
+    conn = connect(None)
+    log = ProactiveLog(conn)
     async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
         job = BriefingJob(
             hub=hub,
@@ -66,7 +67,8 @@ async def test_briefing_gathers_in_code_and_the_model_only_writes(settings: Sett
     assert "evil.example" not in body  # links stripped on the way out
     assert result.tools_called == ["rules__schedule", "rules__mail_scan"]
     assert log.last_briefing_at() is not None
-    assert log.briefing_streak(nine_am().date()) == 1
+    row = conn.execute("SELECT sent, rulebook_surfaced FROM briefings").fetchone()
+    assert (row["sent"], row["rulebook_surfaced"] > 0) == (1, True)
 
 
 async def test_briefing_without_a_channel_is_recorded_not_sent(settings: Settings) -> None:
@@ -75,7 +77,8 @@ async def test_briefing_without_a_channel_is_recorded_not_sent(settings: Setting
         [text_turn("Quiet day.")],
         structured=[{"decisions": []}],
     )
-    log = ProactiveLog(connect(None))
+    conn = connect(None)
+    log = ProactiveLog(conn)
     async with ToolHub([(shipped_spec("rules"), rules_server())]) as hub:
         job = BriefingJob(
             hub=hub,
@@ -86,7 +89,8 @@ async def test_briefing_without_a_channel_is_recorded_not_sent(settings: Setting
         )
         result = await job.run(nine_am())
     assert result.summary == "Quiet day."
-    assert log.briefing_streak(nine_am().date()) == 0
+    assert log.last_briefing_at() is None
+    assert conn.execute("SELECT sent FROM briefings").fetchone()["sent"] == 0
 
 
 async def test_alerts_fire_once_per_message() -> None:

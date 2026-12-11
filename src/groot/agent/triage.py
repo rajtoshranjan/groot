@@ -1,6 +1,6 @@
 """Mail triage: the rulebook's verdicts, plus the model's judgement where no rule matched.
 
-Used by the morning briefing and by the Phase 2 labelling eval, so both are
+Used by the morning briefing and by the labelling eval (`groot eval-mail`), so both are
 measured against the same decision.
 """
 

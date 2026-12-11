@@ -1,4 +1,4 @@
-"""Phase 5: writes are proposed, shown in full, and run only on confirmation."""
+"""Writes are proposed, shown in full, and run only on confirmation."""
 
 import json
 from collections.abc import AsyncIterator

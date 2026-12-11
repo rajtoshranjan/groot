@@ -28,7 +28,7 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX request_log_created_at ON request_log (created_at);
     """,
-    # 2: writes proposed by the model, waiting for your confirmation (Phase 5).
+    # 2: writes proposed by the model, waiting for your confirmation.
     """
     CREATE TABLE pending_actions (
         id          TEXT PRIMARY KEY,
@@ -44,7 +44,7 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX pending_actions_status ON pending_actions (status, created_at);
     """,
-    # 3: proactive messages (Phase 4). Mail-derived rows hold ids, never content.
+    # 3: proactive messages. Mail-derived rows hold ids, never content.
     """
     CREATE TABLE alerted_messages (
         message_id  TEXT PRIMARY KEY,
@@ -63,6 +63,10 @@ MIGRATIONS: tuple[str, ...] = (
     # 4: whether a question carried the user's screen. A flag, never its contents.
     """
     ALTER TABLE request_log ADD COLUMN screen INTEGER NOT NULL DEFAULT 0;
+    """,
+    # 5: the "only here" flag is gone.
+    """
+    ALTER TABLE request_log DROP COLUMN only_here;
     """,
 )
 

@@ -1,4 +1,4 @@
-"""Confirming or rejecting a proposed write (Phase 5).
+"""Confirming or rejecting a proposed write.
 
 A confirmed action runs exactly as stored: the model is not asked again, so
 what you saw is what runs.

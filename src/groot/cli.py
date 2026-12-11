@@ -164,7 +164,6 @@ def _ask(
     settings: Settings, event: dict[str, object], *, as_json: bool = False
 ) -> tuple[str, list[dict[str, Any]]]:
     body = _request(settings, "POST", "/events", event)
-    settings.last_request_path.write_text(body["request_id"])
     answer: str = body["answer"]
     proposals: list[dict[str, Any]] = body.get("proposals", [])
     if as_json:
@@ -178,15 +177,6 @@ def _ask(
     if proposals:
         print("\nNothing has run. `groot confirm <id>` runs it, `groot reject <id>` drops it.")
     return answer, proposals
-
-
-def cmd_only_here(settings: Settings, _: argparse.Namespace) -> None:
-    try:
-        request_id = settings.last_request_path.read_text().strip()
-    except FileNotFoundError:
-        raise GrootError("no answer to flag yet; ask something first") from None
-    _request(settings, "POST", f"/requests/{request_id}/only-here")
-    print("Flagged: only here.")
 
 
 def cmd_actions(settings: Settings, args: argparse.Namespace) -> None:
@@ -247,9 +237,7 @@ def cmd_run_job(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_stats(settings: Settings, args: argparse.Namespace) -> None:
-    from groot.core.gates import evaluate
     from groot.storage.database import connect
-    from groot.storage.proactive import ProactiveLog
     from groot.storage.request_log import RequestLog
 
     now = datetime.now(settings.tz)
@@ -257,21 +245,14 @@ def cmd_stats(settings: Settings, args: argparse.Namespace) -> None:
     try:
         since = now - timedelta(weeks=args.weeks - 1)  # this week and the ones before it
         weeks = RequestLog(conn).weekly_stats(since=since, until=now)
-        streak = ProactiveLog(conn).briefing_streak(now.date())
     finally:
         conn.close()
-    print(
-        f"{'week of':<12}{'yours':>6}{'voice':>7}{'only here':>11}"
-        f"{'tokens in/out':>18}{'p50 ms':>9}"
-    )
+    print(f"{'week of':<12}{'yours':>6}{'voice':>7}{'tokens in/out':>18}{'p50 ms':>9}")
     for w in weeks:
         tokens = f"{w.input_tokens}/{w.output_tokens}"
         print(
-            f"{w.week_start:<12}{w.self_started:>6}{w.voice:>7}{w.only_here:>11}"
-            f"{tokens:>18}{w.median_latency_ms:>9}"
+            f"{w.week_start:<12}{w.self_started:>6}{w.voice:>7}{tokens:>18}{w.median_latency_ms:>9}"
         )
-    print(f"\n{evaluate(weeks).detail}")
-    print(f"Days in a row with a briefing that had a rulebook item: {streak}")
 
 
 def cmd_label_mail(settings: Settings, args: argparse.Namespace) -> None:
@@ -411,7 +392,6 @@ def _parser() -> argparse.ArgumentParser:
     )
     ask.add_argument("--fill", action="store_true", help="the client can type into a field")
     ask.add_argument("--json", action="store_true", help="print the full result as one JSON line")
-    sub.add_parser("only-here", help="flag the last answer as one nothing else could give")
     actions = sub.add_parser("actions", help="list writes waiting for your confirmation")
     actions.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     sub.add_parser("client-settings", help="settings the macOS helper reads, as JSON")
@@ -427,11 +407,11 @@ def _parser() -> argparse.ArgumentParser:
     run_job = sub.add_parser("run-job", help="run a scheduled job now")
     run_job.add_argument("job", choices=JOBS)
 
-    stats = sub.add_parser("stats", help="weekly usage and the go/no-go gates")
+    stats = sub.add_parser("stats", help="weekly usage: questions, voice, tokens, speed")
     stats.add_argument("--weeks", type=int, default=4, help="how many weeks to show")
-    label = sub.add_parser("label-mail", help="label recent mail surface or ignore (Phase 2)")
+    label = sub.add_parser("label-mail", help="label recent mail surface or ignore")
     label.add_argument("--days", type=int, default=7, choices=range(1, 15), metavar="1-14")
-    sub.add_parser("eval-mail", help="score Groot's triage against your labels (Phase 2)")
+    sub.add_parser("eval-mail", help="score Groot's triage against your labels")
     bakeoff = sub.add_parser("bakeoff", help="ask the same questions of several models")
     bakeoff.add_argument("questions", type=Path, help="a text file, one question per line")
     bakeoff.add_argument("--providers", default="anthropic,openai")
@@ -446,7 +426,6 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "notify-test": cmd_notify_test,
     "ask": cmd_ask,
     "client-settings": cmd_client_settings,
-    "only-here": cmd_only_here,
     "actions": cmd_actions,
     "confirm": cmd_confirm,
     "reject": cmd_reject,

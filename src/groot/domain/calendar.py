@@ -73,7 +73,7 @@ class CalendarSource(Protocol):
 
 
 class HoldCalendar(Protocol):
-    """The assistant-owned calendar where holds are written (Phase 5)."""
+    """The assistant-owned calendar where holds are written."""
 
     async def create_hold(self, title: str, start: datetime, end: datetime) -> CalendarEvent: ...
 
