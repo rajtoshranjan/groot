@@ -22,6 +22,8 @@ class RequestRecord:
     latency_ms: int
     # Whether the question carried the user's screen. Never its contents.
     screen: bool = False
+    # Whether it followed up on the question before.
+    followup: bool = False
 
 
 TIMER_CLIENT = "timer"
@@ -33,6 +35,7 @@ class WeekStats:
     requests: int
     self_started: int  # everything you asked, as opposed to timers
     voice: int
+    followups: int
     input_tokens: int
     output_tokens: int
     median_latency_ms: int
@@ -49,8 +52,8 @@ class RequestLog:
                 INSERT INTO request_log (
                     id, created_at, client, event_type, provider, model, outcome,
                     tools_called, input_tokens, output_tokens, cache_read_tokens,
-                    cache_write_tokens, latency_ms, screen
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    cache_write_tokens, latency_ms, screen, followup
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.id,
@@ -67,6 +70,7 @@ class RequestLog:
                     record.usage.cache_write_tokens,
                     record.latency_ms,
                     int(record.screen),
+                    int(record.followup),
                 ),
             )
 
@@ -75,7 +79,7 @@ class RequestLog:
         first_monday = _monday(since.date())
         start = datetime.combine(first_monday, time(), since.tzinfo)
         rows = self._conn.execute(
-            "SELECT created_at, client, input_tokens, output_tokens, latency_ms "
+            "SELECT created_at, client, followup, input_tokens, output_tokens, latency_ms "
             "FROM request_log WHERE created_at >= ? AND created_at <= ? ORDER BY created_at",
             (start.isoformat(), until.isoformat()),
         ).fetchall()
@@ -96,6 +100,7 @@ class RequestLog:
                 requests=len(items),
                 self_started=sum(r["client"] != TIMER_CLIENT for r in items),
                 voice=sum(r["client"] == "voice" for r in items),
+                followups=sum(r["followup"] for r in items),
                 input_tokens=sum(r["input_tokens"] for r in items),
                 output_tokens=sum(r["output_tokens"] for r in items),
                 median_latency_ms=(

@@ -112,17 +112,9 @@ class ToolHub:
             if cursor is None:
                 return
 
-    def specs(self, *, exclude: frozenset[PermissionLevel] = frozenset()) -> list[ToolSpec]:
-        """The tools offered to the model, sorted so the list caches.
-
-        `exclude` drops tools at levels this run cannot use, such as fills for a
-        client that cannot type.
-        """
-        return [
-            t.spec
-            for name, t in sorted(self._tools.items())
-            if not t.internal and t.permission not in exclude
-        ]
+    def specs(self) -> list[ToolSpec]:
+        """The tools offered to the model, sorted so the list caches."""
+        return [t.spec for name, t in sorted(self._tools.items()) if not t.internal]
 
     def get(self, qualified_name: str) -> RegisteredTool | None:
         """A tool the model may call. Internal tools are invisible here."""

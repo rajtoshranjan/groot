@@ -316,6 +316,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(.separator())
         menu.addItem(item("Ask by typing…", #selector(typeQuestion)))
+        menu.addItem(item("New Conversation", #selector(newConversation)))
         menu.addItem(item("To-dos…", #selector(showTodos)))
         let buddyItem = item("Show Buddy While Working", #selector(toggleBuddy))
         buddyItem.state = buddy?.isEnabled == true ? .on : .off
@@ -341,6 +342,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func typeQuestion() { askTyped() }
     @objc private func showTodos() { todoPanel.toggle() }
+
+    /// The next question starts fresh instead of following up on the last answer.
+    @objc private func newConversation() {
+        Task {
+            let output = await Groot.run(["new-conversation"])
+            if output.status != 0 { fail(output.error) }
+        }
+    }
     @objc private func toggleBuddy() { buddy?.toggle() }
 
     @objc private func grant(_ sender: NSMenuItem) {

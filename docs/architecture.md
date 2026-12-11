@@ -50,11 +50,11 @@ loop never imports a server or an integration.
 ## A question, end to end
 
 1. The hotkey runs `groot ask "..."`, which POSTs `{"text": ...}` to `/events` with the bearer token.
-2. `handle(event)` stamps the current time in your zone, loads `profile.md` and runs the loop.
-3. The loop opens a model session with a cacheable system prompt (instructions + profile) and the sorted tool list, and sends the question with the date, time and zone.
+2. `handle(event)` stamps the current time in your zone. If the last answer came less than `GROOT_CONVERSATION_MINUTES` ago, it takes that conversation from `core/conversations.py` (in memory only) to follow up on; otherwise it loads `profile.md` and the loop starts a new one.
+3. A new conversation opens a model session with a cacheable system prompt (instructions + profile) and the sorted tool list. The loop sends the question with the date, time, zone and whether a field can be filled. A follow-up adds it to the same session, which keeps its transcript and its taint.
 4. For each tool call the loop asks `domain/permissions.decide`: reads run, writes become **proposals**, and some tools are denied outright after untrusted content.
 5. The rules server queries its source (fixture or Google), maps results to narrow domain models (no descriptions, bodies or links), applies your rulebook and returns what passes.
-6. The answer comes back as plain text, with any proposals listed in full. The request is logged with tools, tokens and latency, never the question or answer.
+6. An answer that finished is kept with its conversation for follow-ups; anything else drops it. The answer comes back as plain text, with any proposals listed in full. The request is logged with tools, tokens and latency, never the question or answer.
 
 ## Screen and fill, end to end
 

@@ -44,8 +44,9 @@ async def propose_hold(settings: Settings, hub: ToolHub, store: ActionStore) -> 
     provider = ScriptedProvider(
         settings, [tool_turn(("rules__create_hold", args)), text_turn("Confirm?")]
     )
-    run = await AgentLoop(provider, hub, store, max_rounds=4).run(
-        "block 10-11 tomorrow", now=datetime.now(IST), profile="", request_id="r1"
+    loop = AgentLoop(provider, hub, store, max_rounds=4)
+    run = await loop.run(
+        "block 10-11 tomorrow", loop.start(""), now=datetime.now(IST), request_id="r1"
     )
     (proposal,) = run.proposals
     return proposal.id
@@ -151,9 +152,8 @@ async def test_memory_is_refused_in_a_run_that_read_mail(
         )
 
         # Act
-        run = await AgentLoop(provider, hub, store, max_rounds=4).run(
-            "q", now=datetime.now(IST), profile="", request_id="r1"
-        )
+        loop = AgentLoop(provider, hub, store, max_rounds=4)
+        run = await loop.run("q", loop.start(""), now=datetime.now(IST), request_id="r1")
 
         # Assert
         assert run.proposals == []
@@ -194,8 +194,9 @@ async def test_memory_from_a_clean_run_is_saved_straight_away(
         )
 
         # Act
-        run = await AgentLoop(provider, hub, store, max_rounds=4).run(
-            "Ariel is my manager", now=datetime.now(IST), profile="", request_id="r1"
+        loop = AgentLoop(provider, hub, store, max_rounds=4)
+        run = await loop.run(
+            "Ariel is my manager", loop.start(""), now=datetime.now(IST), request_id="r1"
         )
 
     # Assert

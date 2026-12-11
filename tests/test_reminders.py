@@ -89,7 +89,10 @@ async def test_a_reminder_the_model_sets_runs_without_a_proposal(settings: Setti
     async with hub_over(store) as hub:
         loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=3)
         result = await loop.run(
-            "remind me to stretch in 2 hours", now=datetime.now(IST), profile="", request_id="r1"
+            "remind me to stretch in 2 hours",
+            loop.start(""),
+            now=datetime.now(IST),
+            request_id="r1",
         )
 
     # Assert

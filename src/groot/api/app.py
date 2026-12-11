@@ -74,6 +74,12 @@ def create_app(settings: Settings, services_factory: ServicesFactory = open_serv
         except GrootError as exc:
             raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
+    @app.post("/conversation/reset", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT)
+    async def reset_conversation(svc: Svc) -> Response:
+        """Make the next question start fresh instead of following up."""
+        svc.handler.forget_conversation()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
     @app.get("/actions", dependencies=protected)
     async def list_actions(svc: Svc) -> list[Proposal]:
         return [Proposal.of(a) for a in svc.actions.pending(now())]

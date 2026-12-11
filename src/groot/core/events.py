@@ -20,6 +20,8 @@ class UserMessage(BaseModel):
     screen: ScreenCapture | None = None
     # Whether the client can type into the user's focused field.
     can_fill: bool = False
+    # Start fresh instead of following up on the last conversation.
+    new_conversation: bool = False
 
 
 JobName = Literal["morning_briefing", "mail_alerts", "purge", "reminders"]

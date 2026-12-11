@@ -51,7 +51,10 @@ async def run_bakeoff(
             started = time.monotonic()
             try:
                 run = await loop.run(
-                    question, now=datetime.now(settings.tz), profile=profile, request_id="bakeoff"
+                    question,
+                    loop.start(profile),
+                    now=datetime.now(settings.tz),
+                    request_id="bakeoff",
                 )
                 text, usage, tools = run.answer, run.usage, run.tools_called
             except GrootError as exc:

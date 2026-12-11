@@ -63,7 +63,7 @@ async def run(settings: Settings, turns: list[ModelTurn]) -> tuple[ScriptedProvi
     provider = ScriptedProvider(settings, turns)
     async with ToolHub(servers()) as hub:
         loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=4)
-        result = await loop.run("question", now=NOW, profile="- Name: Raj", request_id="r1")
+        result = await loop.run("question", loop.start("- Name: Raj"), now=NOW, request_id="r1")
     return provider, result
 
 

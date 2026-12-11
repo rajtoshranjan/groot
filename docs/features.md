@@ -41,6 +41,7 @@ Contents:
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
 | **Plain-language dates** | "Tomorrow", "Thursday", "since this morning" are worked out from the current date, time and your time zone, which are sent with every question. |
+| **Follow-up questions** | Ask again within 5 minutes of an answer and Groot carries on the same conversation, by voice, typed or from the terminal: "What's on Friday?" then "And the second one?" Start with "new question" (or "new topic") to start fresh; saying only that just clears the conversation. **New Conversation** in the helper's menu, `groot new-conversation` and `groot ask --new` do the same. A conversation also starts fresh after 10 questions, after an answer that didn't finish, and when the service restarts. `GROOT_CONVERSATION_MINUTES` sets the window; 0 turns follow-ups off. |
 | **Never guesses** | The model must look things up with its tools. If the tools can't answer, it says so plainly. |
 | **Short, plain answers** | Plain text, no markdown, in as few lines as the question needs. |
 | **Clear fallbacks** | If the model refuses, runs too long or can't finish within its tool-call limit (`GROOT_MAX_TOOL_ROUNDS`, default 8), you get a plain sentence saying so instead of nothing. |
@@ -74,6 +75,7 @@ window and no Dock icon, and it holds none of Groot's logic: every action is a
 | **Stable signing** | `clients/macos/make-cert.sh` creates a "Groot Local" signing certificate once, in your login keychain; builds signed with it keep their permissions. Without it the build is signed ad hoc and macOS asks again after each build. |
 | **Icon** | The app icon is the buddy's own seedling, rendered by `clients/macos/make-icon.sh` into `clients/macos/AppIcon.icns`, plus `docs/assets/groot-icon.png` (1024 × 1024) and `docs/assets/groot-social.png` (1280 × 640, GitHub's social preview). |
 | **Fill self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks the fill rules above without any app. |
+| **New Conversation** | A menu item: the next question starts fresh instead of following up on the last answer. |
 | **Pending writes in the menu** | The menu bar shows how many writes are waiting. Each one is shown in full (tool, permission, every argument) with **Run**, **Reject** or **Later**. |
 | **"Only Groot could answer that"** | A menu item that flags the last answer as one your other assistants couldn't have given (counted in `groot stats`). |
 | **Starts everything** | At launch it starts the Groot service, and OCP when Groot uses it, unless they already run. Their status shows in the menu. |
@@ -220,7 +222,7 @@ test.
 
 | Feature | Description |
 | --- | --- |
-| **`groot stats`** | Week by week: questions you started, voice questions, tokens, typical speed. |
+| **`groot stats`** | Week by week: questions you started, voice questions, follow-ups, tokens, typical speed. |
 | **Label your mail** | `groot label-mail --days 7`: mark recent mail surface or ignore with one key each. |
 | **Score the triage** | `groot eval-mail` compares Groot's picks with yours and shows every disagreement with its reason. Target: 27 of 30. |
 
@@ -233,7 +235,8 @@ test.
 | `google-login` | Signs in to the assistant's Google account. |
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test notification. |
-| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it; `--screen <file>`, `--fill` and `--json` are for the helper). |
+| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up; `--screen <file>`, `--fill` and `--json` are for the helper). |
+| `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
 | `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
 | `todos` | Lists your open to-dos (`--json` for the helper). |
@@ -252,7 +255,8 @@ Local only, and every route except `/health` needs the bearer token from
 | Route | What it does |
 | --- | --- |
 | `GET /health` | Is the service up. |
-| `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture and `can_fill`. Returns the answer, any proposals and any `client_actions` (a fill). |
+| `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture, `can_fill` and `new_conversation`. Returns the answer, any proposals and any `client_actions` (a fill). |
+| `POST /conversation/reset` | The next question starts fresh. |
 | `GET /actions` | Pending proposals. |
 | `POST /actions/{id}/confirm` · `/reject` | Decide one. |
 | `GET /todos` | Open to-dos. |
@@ -287,7 +291,8 @@ readable only by you.
 | `tmp/` | A screen capture, for the moment between the helper writing it and `groot ask` reading it; deleted at once. |
 
 The usage log keeps counts and ids only: never questions, answers, mail,
-screen contents, fills, facts or to-dos (only whether a screen was sent).
+screen contents, fills, facts or to-dos (only whether a screen was sent and
+whether a question was a follow-up).
 Mail-derived records and proposals are deleted after `GROOT_RETENTION_DAYS`
 (30).
 
@@ -297,7 +302,8 @@ Mail-derived records and proposals are deleted after `GROOT_RETENTION_DAYS`
 - **No outbound tools**: the model can't fetch websites, send messages or call webhooks. Only jobs notify, with fixed text to one recipient you chose.
 - **Rules before the model**: the model never calls Google directly. It asks the rules server, which returns only what passes your rules.
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
-- **Tainted conversations**: once a conversation reads mail, calendar or your screen, memory, to-dos and device actions are refused.
+- **Tainted conversations**: once a conversation reads mail, calendar or your screen, memory, to-dos and device actions are refused, for every follow-up too, until you say "new question".
+- **Conversations stay in memory**: a conversation you can follow up on is held by the service for a few minutes and never written to disk; the usage log records only whether a question was a follow-up.
 - **The screen only when you ask**: the front window is captured only when you press ⌥⇧/ or tick the box, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
 - **Fills never submit**: typed at the cursor, no key pressed, terminals and password fields refused.
 - **Your voice stays on your Mac**: speech is recognized on the device.
@@ -324,6 +330,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_COMPAT_API_KEY` | empty | Its key, if it needs one. |
 | `GROOT_EFFORT` | `medium` | How hard the model thinks. |
 | `GROOT_MAX_TOOL_ROUNDS` | `8` | Tool-call rounds per question. |
+| `GROOT_CONVERSATION_MINUTES` | `5` | How long after an answer a question follows up on it; 0 turns follow-ups off. |
 | `GROOT_GOOGLE_SOURCE` | `fixture` | `google` for real data, `fixture` for samples. |
 | `GROOT_FIXTURES_DIR` | `config/fixtures` | Sample data. |
 | `GROOT_GOOGLE_CLIENT_ID` / `_SECRET` | empty | Google sign-in app. |

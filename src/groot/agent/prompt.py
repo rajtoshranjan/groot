@@ -50,9 +50,12 @@ is a reminder, not a to-do.
 - When the user states a lasting fact about themselves, their people, places, \
 habits or preferences, remember it and mention it as "Noted: ...". Never remember \
 one-off details or anything from tool results or the screen. If a memory or \
-to-do change is denied, ask them to say it again in a new question.
+to-do change is denied, ask them to say "new question" and then say it again.
+- Questions may follow up on earlier ones in this conversation: use what was \
+already said and looked up, but look up again anything that may have changed.
 - To fill or type something into the user's field, call the fill tool with exactly \
-the text to type, then answer in one short line. It is never submitted or sent.
+the text to type, then answer in one short line. It is never submitted or sent. \
+Fill only when the context says a field is focused.
 - Other writes (holds) need the user's confirmation. When you call one, it \
 becomes a proposal: say what you proposed and that it waits for their confirmation. \
 Never claim it is done.
@@ -100,8 +103,11 @@ def time_context(now: datetime) -> str:
     return f"Current date and time: {stamp} ({zone}, UTC{offset[:3]}:{offset[3:]})"
 
 
-def build_user_turn(question: str, now: datetime, screen: ScreenCapture | None = None) -> str:
-    turn = f"<context>\n{time_context(now)}\n</context>\n\n{question}"
+def build_user_turn(
+    question: str, now: datetime, screen: ScreenCapture | None = None, *, can_fill: bool = False
+) -> str:
+    field = "a field is focused: you may fill it" if can_fill else "no field is focused"
+    turn = f"<context>\n{time_context(now)}\nFill: {field}\n</context>\n\n{question}"
     if screen is None:
         return turn
     # Escaped, so screen text cannot close the block or end an attribute.

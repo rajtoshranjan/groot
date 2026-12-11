@@ -107,6 +107,7 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
         "text": args.question,
         "client": args.client,
         "can_fill": args.fill,
+        "new_conversation": args.new,
     }
     if args.screen:
         event["screen"] = _take_screen(args.screen)
@@ -179,6 +180,11 @@ def _ask(
     return answer, proposals
 
 
+def cmd_new_conversation(settings: Settings, args: argparse.Namespace) -> None:
+    _request(settings, "POST", "/conversation/reset")
+    print("The next question starts fresh.")
+
+
 def cmd_actions(settings: Settings, args: argparse.Namespace) -> None:
     proposals: list[dict[str, Any]] = _request(settings, "GET", "/actions")
     if args.json:
@@ -247,11 +253,15 @@ def cmd_stats(settings: Settings, args: argparse.Namespace) -> None:
         weeks = RequestLog(conn).weekly_stats(since=since, until=now)
     finally:
         conn.close()
-    print(f"{'week of':<12}{'yours':>6}{'voice':>7}{'tokens in/out':>18}{'p50 ms':>9}")
+    print(
+        f"{'week of':<12}{'yours':>6}{'voice':>7}{'follow-ups':>12}"
+        f"{'tokens in/out':>18}{'p50 ms':>9}"
+    )
     for w in weeks:
         tokens = f"{w.input_tokens}/{w.output_tokens}"
         print(
-            f"{w.week_start:<12}{w.self_started:>6}{w.voice:>7}{tokens:>18}{w.median_latency_ms:>9}"
+            f"{w.week_start:<12}{w.self_started:>6}{w.voice:>7}{w.followups:>12}"
+            f"{tokens:>18}{w.median_latency_ms:>9}"
         )
 
 
@@ -392,6 +402,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     ask.add_argument("--fill", action="store_true", help="the client can type into a field")
     ask.add_argument("--json", action="store_true", help="print the full result as one JSON line")
+    ask.add_argument("--new", action="store_true", help="start fresh, not a follow-up")
+    sub.add_parser("new-conversation", help="make the next question start fresh")
     actions = sub.add_parser("actions", help="list writes waiting for your confirmation")
     actions.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     sub.add_parser("client-settings", help="settings the macOS helper reads, as JSON")
@@ -425,6 +437,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "rules-check": cmd_rules_check,
     "notify-test": cmd_notify_test,
     "ask": cmd_ask,
+    "new-conversation": cmd_new_conversation,
     "client-settings": cmd_client_settings,
     "actions": cmd_actions,
     "confirm": cmd_confirm,

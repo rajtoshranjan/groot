@@ -68,6 +68,10 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE request_log DROP COLUMN only_here;
     """,
+    # 6: whether a question followed up on the one before. A flag, never the text.
+    """
+    ALTER TABLE request_log ADD COLUMN followup INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 

@@ -1,6 +1,5 @@
 """Screen context starts a run tainted; fills reach the client, never the log."""
 
-import argparse
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -59,7 +58,12 @@ async def ask(
     provider = ScriptedProvider(settings, [*(tool_turn(c) for c in calls), text_turn("Done.")])
     loop = AgentLoop(provider, hub, ActionStore(connect(None)), max_rounds=6)
     run = await loop.run(
-        "q", now=datetime.now(IST), profile="", request_id="r1", screen=screen, can_fill=can_fill
+        "q",
+        loop.start(""),
+        now=datetime.now(IST),
+        request_id="r1",
+        screen=screen,
+        can_fill=can_fill,
     )
     return provider, run
 
@@ -119,7 +123,7 @@ async def test_a_fill_is_collected_for_the_client(settings: Settings, tmp_path: 
     assert provider.outcomes[1].content == "Only one fill per answer."
 
 
-async def test_fill_hidden_and_refused_without_can_fill(settings: Settings, tmp_path: Path) -> None:
+async def test_fill_refused_when_no_field_is_focused(settings: Settings, tmp_path: Path) -> None:
     # Arrange
     call: tuple[str, dict[str, object]] = ("desk__fill_field", {"text": "hello"})
 
@@ -128,8 +132,11 @@ async def test_fill_hidden_and_refused_without_can_fill(settings: Settings, tmp_
         provider, run = await ask(settings, hub, call, can_fill=False)
 
     # Assert
-    assert "desk__fill_field" not in {t.name for t in provider.tools}
-    assert provider.outcomes[0].content.startswith("Unknown tool")
+    # Offered every time, so a conversation keeps one tool list; refused this time.
+    assert "desk__fill_field" in {t.name for t in provider.tools}
+    assert "Fill: no field is focused" in provider.user_texts[0]
+    assert provider.outcomes[0].is_error
+    assert "no field to type into" in provider.outcomes[0].content
     assert run.fills == []
 
 
@@ -250,8 +257,8 @@ def test_ask_json_sends_screen_and_prints_one_line(
     monkeypatch.setattr(cli, "_request", fake_request)
     capture = tmp_path / "screen.json"
     capture.write_text(PAGE.model_dump_json())
-    args = argparse.Namespace(
-        question="fill this", client="voice", speak=False, screen=capture, fill=True, json=True
+    args = cli._parser().parse_args(
+        ["ask", "fill this", "--client", "voice", "--screen", str(capture), "--fill", "--json"]
     )
 
     # Act
@@ -261,4 +268,5 @@ def test_ask_json_sends_screen_and_prints_one_line(
     assert json.loads(capsys.readouterr().out) == result
     (body,) = sent
     assert (body["can_fill"], body["screen"]["title"]) == (True, "Inbox")
+    assert body["new_conversation"] is False
     assert not capture.exists()

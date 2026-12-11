@@ -7,7 +7,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -43,6 +43,9 @@ class Settings(BaseSettings):
     compat_api_key: SecretStr = SecretStr("")
     effort: Effort = "medium"
     max_tool_rounds: int = 8
+    # A question within this many minutes of the last answer follows up on it.
+    # 0 makes every question start fresh.
+    conversation_minutes: int = Field(default=5, ge=0)
 
     data_dir: Path = Path.home() / ".groot"
     servers_file: Path = REPO_ROOT / "config" / "servers.toml"

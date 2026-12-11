@@ -9,7 +9,15 @@ from groot.agent.prompt import build_system_prompt, build_user_turn
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
 from groot.domain.screen import ScreenCapture
 from groot.errors import ToolError
-from groot.llm.base import BaseLLMProvider, ImageInput, StopReason, ToolCall, ToolOutcome, Usage
+from groot.llm.base import (
+    BaseLLMProvider,
+    ImageInput,
+    LLMSession,
+    StopReason,
+    ToolCall,
+    ToolOutcome,
+    Usage,
+)
 from groot.storage.actions import ActionStore, PendingAction
 from groot.tools.hub import ToolHub
 
@@ -30,6 +38,20 @@ class AgentRun:
     proposals: list[PendingAction] = field(default_factory=list)
     # Text for the client to type into the user's focused field (local_input).
     fills: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Conversation:
+    """One model conversation, kept for a few minutes so the user can follow up.
+
+    It holds the transcript (inside the session) and what the conversation has
+    been exposed to, so a follow-up stays tainted once anything has read other
+    people's text. Kept in memory only, never written to disk.
+    """
+
+    session: LLMSession
+    state: RunState = field(default_factory=RunState)
+    questions: int = 0
 
 
 _FALLBACK_ANSWERS = {
@@ -57,32 +79,39 @@ class AgentLoop:
     def provider(self) -> BaseLLMProvider:
         return self._provider
 
+    def start(self, profile: str) -> Conversation:
+        """Open a new conversation. The system prompt and tool list stay fixed for its life."""
+        session = self._provider.open_session(
+            system=build_system_prompt(profile), tools=self._hub.specs()
+        )
+        return Conversation(session)
+
     async def run(
         self,
         question: str,
+        conversation: Conversation,
         *,
         now: datetime,
-        profile: str,
         request_id: str,
         screen: ScreenCapture | None = None,
         can_fill: bool = False,
     ) -> AgentRun:
-        """Answer one question.
+        """Answer one question, the first in `conversation` or a follow-up.
 
         `screen` is the user's front window, captured because they asked: other
-        people's text, so the run starts tainted. `can_fill` says whether the
-        client can type into the user's focused field; if not, fills are hidden.
+        people's text, so the conversation is tainted from here on. `can_fill`
+        says whether the client can type into the user's focused field this time.
         """
-        hidden = frozenset() if can_fill else frozenset({PermissionLevel.LOCAL_INPUT})
-        session = self._provider.open_session(
-            system=build_system_prompt(profile), tools=self._hub.specs(exclude=hidden)
-        )
         image = None
         if screen is not None and screen.image_base64:
             image = ImageInput(screen.image_media_type, screen.image_base64)
-        session.add_user_text(build_user_turn(question, now, screen), image)
+        if screen is not None:
+            conversation.state.read_untrusted = True
+        session = conversation.session
+        session.add_user_text(build_user_turn(question, now, screen, can_fill=can_fill), image)
+        conversation.questions += 1
         run = AgentRun()
-        state = RunState(read_untrusted=screen is not None)
+        state = conversation.state
 
         for _ in range(self._max_rounds):
             turn = await session.complete()
@@ -90,7 +119,9 @@ class AgentLoop:
 
             if turn.stop is StopReason.TOOL_USE and turn.tool_calls:
                 outcomes = [
-                    await self._execute(call, state, run, hidden, now=now, request_id=request_id)
+                    await self._execute(
+                        call, state, run, can_fill=can_fill, now=now, request_id=request_id
+                    )
                     for call in turn.tool_calls
                 ]
                 session.add_tool_outcomes(outcomes)
@@ -109,16 +140,22 @@ class AgentLoop:
         call: ToolCall,
         state: RunState,
         run: AgentRun,
-        hidden: frozenset[PermissionLevel],
         *,
+        can_fill: bool,
         now: datetime,
         request_id: str,
     ) -> ToolOutcome:
         run.tools_called.append(call.name)
         tool = self._hub.get(call.name)
-        if tool is None or tool.permission in hidden:
+        if tool is None:
             return ToolOutcome(call.id, f"Unknown tool {call.name!r}.", is_error=True)
         filling = tool.permission is PermissionLevel.LOCAL_INPUT
+        if filling and not can_fill:
+            return ToolOutcome(
+                call.id,
+                "The user has no field to type into this time. Give the text in your answer.",
+                is_error=True,
+            )
         if filling and run.fills:
             return ToolOutcome(call.id, "Only one fill per answer.", is_error=True)
 
@@ -127,7 +164,8 @@ class AgentLoop:
             return ToolOutcome(
                 call.id,
                 "Denied: this action cannot run in a conversation that has read "
-                "content written by other people.",
+                'content written by other people. Ask the user to say "new question" '
+                "and then say it again.",
                 is_error=True,
             )
         if decision is Decision.CONFIRM:
