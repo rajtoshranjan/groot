@@ -378,6 +378,7 @@ def test_privacy_lists_what_is_kept_and_deletes_only_what_it_may(
         "journal",
         "trace",
         "tasks",
+        "improve",
         "mail",
     ]
     assert deleted.status_code == 204

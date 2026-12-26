@@ -99,6 +99,14 @@ class Privacy:
                 _days(settings.task_retention_days),
             ),
             Kept(
+                "improve",
+                "Problems found in Groot",
+                "Bugs and suggestions in your own words, and what Groot found in its logs, as "
+                "counts and times. The work done on each is in the folder beside it.",
+                str(settings.improve_path),
+                "Until you delete the file.",
+            ),
+            Kept(
                 "mail",
                 "Mail alerts and proposed changes",
                 "Which messages you were alerted to, and the changes Groot proposed.",

@@ -7,9 +7,11 @@ import pytest
 from groot.config import Settings
 from groot.core.privacy import Kept, Privacy
 from groot.core.workspaces import Workspaces
+from groot.servers.improve.analysis import report_problem
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.todos.server import build_server as build_todos_server
 from groot.servers.todos.store import TodoStore
+from groot.storage.improvements import ImprovementStore
 from groot.storage.journal import Journal
 from groot.storage.trace import NO_TRACE, Trace, TraceLog, trace_extent
 from groot.tools.hub import ToolHub
@@ -198,6 +200,22 @@ async def test_what_is_kept_is_listed_with_its_servers_off(
     unknown = ["memory", "todos", "reminders", "made_tools", "workspace"]
     assert [found[name].count for name in unknown] == [None] * 5
     assert found["journal"].count == 2
+
+
+async def test_problems_the_user_reported_are_listed_but_never_shown(
+    settings: Settings, journal: Journal
+) -> None:
+    # Arrange
+    store = ImprovementStore(settings.improve_path)
+    report_problem(store, "bug", f"it lost my {SECRET}", "", NOW)
+
+    # Act
+    listing = await privacy_for(settings, journal, NO_TRACE, Asked()).listing()
+
+    # Assert
+    (kept,) = [kept for kept in listing if kept.id == "improve"]
+    assert kept.where == str(settings.improve_path)
+    assert SECRET not in str(listing)
 
 
 async def test_to_dos_are_counted_but_never_shown(settings: Settings) -> None:
