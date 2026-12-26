@@ -41,7 +41,7 @@ those.
 | `agent/` | The loop, what may go on in the background (`background.py`), prompts, instant commands, code mode (`code.py`, `code_run.py`, `signatures.py`), the tools Groot makes for itself (`made.py`) and who writes them (`writer.py`), long tasks (`plan.py`), mail triage | domain, llm, tools, storage |
 | `core/` | Events, `handle(event)`, answers of work in the background until a client has told them (`finished.py`), jobs, the scheduler, action confirmation, evals, the `groot perf` report, what is due (`deadlines.py`), what quiet hours hold back (`quiet.py`), what is kept about you and deleting it (`privacy.py`), the workspaces and adding files to them (`workspaces.py`), what a new conversation is told of earlier ones (`recap.py`), the conversation timeline's wording (`timeline.py`) | agent and everything below it |
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP, the sign-in for Drive, Docs and Sheets (`google/files.py`) | config, domain, errors, tools.connect, tools.registry |
-| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
+| `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `computer`, `background`, `desk`), each runnable as `python -m` | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `notify/` | Jobs deliver to each selected channel with one fixed destination per channel | config, errors, domain, voice (the engines that read a reminder aloud) |
@@ -156,6 +156,38 @@ sent to the helper always finishes; afterwards the loop calls
 the Mac take turns through one lane, which a run in the background has left; "then …" runs in the same conversation
 once the task is done. Every request is a task on the board (`core/tasks.py`),
 kept by the `tasks` server's internal tools.
+
+## A task behind the user's windows, end to end
+
+1. A question that says "in the background" (`wants_background` in
+   `domain/intent.py`) from the helper is answered at once, with the outcome `behind`
+   and `background: {id, title}` in the result, and handed to `BackgroundRuns`
+   (`core/background.py`), which has a lane of its own. One about the notebook, research
+   or Groot's own records needs no window: it leaves as
+   [above](#work-in-the-background-end-to-end) (`_may_be_on_the_mac` in `core/handler.py`).
+2. The helper runs `groot background <id>`, which reads `GET /background/{id}`: a
+   line when the task starts, for each step and pause, and the result. The run
+   starts only once it is followed, and is cut off when the follower leaves,
+   because the helper takes background steps only between those two moments.
+3. The run is a conversation of its own with its own prompt. It is offered
+   `servers/background` instead of `computer` and `desk` (`_not_for` in
+   `agent/loop.py`), and a call to a tool of the other place is refused. It may
+   take `GROOT_BACKGROUND_MAX_STEPS` rounds.
+4. The helper (`ControlBackground.swift`) reads a window through Accessibility
+   into lines of text (`ControlOutline.swift`), off the main thread, and presses
+   the one control a name means, if it offers `AXPress`. It then reads the window
+   until it has changed and held still. Chromium and Electron apps are asked to
+   show their pages first (`PageAccess`), and put back when the task ends. They
+   hold back a page's changes while nobody can see it, until it is next acted
+   on, so a hidden page is told to scroll to where it is before each read.
+5. A reply that starts with `[unfinished]` leaves the task `interrupted`, to go
+   on in front.
+
+Picking up: the board keeps an unfinished task's request (redacted), and the loop
+adds each step in words (`domain/steps.py`; what was typed only as a length).
+"Continue the task" (`picks_up`) opens a fresh run with all of it
+(`build_pick_up`), tainted, because steps name what was on a screen. A service
+that starts marks whatever was running `interrupted`.
 
 Several independent read tools in one model turn run together. Each helper
 reply carries its own timings (acting, waiting for the screen, the
@@ -283,6 +315,7 @@ Never edit one that has shipped.
 | A run carrying the screen starts tainted; screen text cannot close its block | `agent/loop.py`, `agent/prompt.py` (`build_user_turn`) |
 | Fills offered only to clients that can type, one per answer, never submitted | `local_input` in `domain/permissions.py`, `agent/loop.py`, `clients/macos/Sources/Fill.swift` |
 | Steps on the Mac only from the helper, only while it answers, stopped by Esc, instant commands included | `local_control`, `can_control` in `agent/loop.py` (`_execute`, `run_instant`); `Controller` in `clients/macos/Sources/Control.swift` |
+| Background steps only while the helper follows the task, never with tools that take the front | `core/background.py`, `_not_for` in `agent/loop.py`; `BackgroundController` in `clients/macos/Sources/ControlBackground.swift` |
 | Off-limits apps, password fields, and a yes before sending, buying or deleting, in code | `clients/macos/Sources/ControlRules.swift` (checked by `Groot --self-test`) |
 | The control endpoint is loopback only, with a per-launch token only the user can read | `ControlServer` in `Control.swift`, `servers/computer/helper.py` |
 | No raw fields reach the model | `domain/calendar.py`, `domain/mail.py` (`for_model`), `domain/text.py` |

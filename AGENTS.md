@@ -118,6 +118,12 @@ hold up the next question, and no scheduled job another. So calls to a server ov
 of Groot's own that keeps something on disk is a `LocalServer` (`servers/local.py`), whose
 plain functions take turns. Make a tool `async` only when it waits for something elsewhere.
 
+Steps on the Mac are the one thing that mechanism can't do. A task on it that the user
+asks for "in the background" is a run of its own (`core/background.py`), started so and
+never one that left its `Front`: it works behind their windows with the tools of
+`servers/background` only, while the helper follows it. Its rules are under Writes Are
+Proposals.
+
 ### Writes Are Proposals
 
 A tool above `local_control` never runs inside the loop. `private_write` is
@@ -146,7 +152,15 @@ step (`Consent`): to the card right before it, or, for sending only, by ordering
 it ("submit it") when nothing has changed since. It holds in one window, and
 anything else the user says ends it. Only a plain yes is a yes
 (`SpokenAnswer`): any other reply means the step isn't done, and goes to the model
-as the user's own words (`HelperReply.said`), never as a tool's result. Anything that reaches another system or
+as the user's own words (`HelperReply.said`), never as a tool's result. The one exception to "while the user watches" is a task
+they asked for "in the background" (`servers/background`, `ControlBackground.swift`):
+it may only read a window's text and press a control by its name, never type, scroll or
+move the pointer, and bring a window forward only for the moment a browser or Electron
+app needs to show its page, while the user isn't typing. The helper takes its steps only
+while it follows that task, asks about more kinds of button, each time (no earlier yes
+covers one), and stops when the user stops it (menu or "stop the background task"; Esc
+belongs to the question in front). Such a run is offered `background` instead of
+`computer` and `desk`, never both. Anything that reaches another system or
 other people is at least `reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and
 runs only through `core/actions.py` after the user confirms it, exactly as
 stored.
@@ -230,7 +244,8 @@ code for one question, and the made tools kept for next time.
 - The screen is read only by the helper: when the user presses the screen
   hotkey (or ticks the box), at the start of a task the user asked for on their
   Mac that is about what is on the screen (`looks_at_screen`, never a request
-  for Groot's own records), or after each step of such a task. Getting the model
+  for Groot's own records), or after each step of such a task. A task behind the
+  user's windows reads the text of those it works in, never a picture. Getting the model
   ready while the user is still speaking (`EventHandler.prepare`) sends neither
   the screen nor anything they said. A run carrying
   it starts tainted; a step taints it. Screenshots
@@ -241,6 +256,8 @@ code for one question, and the made tools kept for next time.
 - Answers of work in the background wait for their client in memory only, never in a
   file or a log. `GET /finished` gives them to the device that asked: a random id in the
   data folder (`client.device_id`), which says nothing about the machine or the user.
+- An unfinished task's request is kept in `tasks.db`, redacted and owner-only, so
+  it can be picked up again; it is cleared when the task ends or after a day.
 - Mail-derived rows are deleted after `retention_days` (`core/jobs/purge.py`).
 - What a made tool returned on its timer is never kept: a digest tells one result
   from the next. Logs name a made tool by its id only.

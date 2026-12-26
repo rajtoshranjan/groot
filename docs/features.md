@@ -46,6 +46,8 @@ Contents:
 | **Questions about your screen** | Hold ⌥⇧S instead of ⌥/, or tick "Include the … window" in the panel: the front window's text and a screenshot go with the question. Only when you ask. |
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Doing things on your Mac** | "Open Chrome, go to YouTube and play the new Veritasium video": Groot does it step by step while you watch, by voice or typed from the helper. Esc stops it at once. See [Controlling your Mac](control.md). |
+| **Working in the background** | "Archive the newsletters in Mail in the background": Groot reads a window behind the others and presses its buttons by name while you keep working, shows its latest step in the menu, and tells you when it's done. See [In the background](control.md#in-the-background). |
+| **Picking up a task** | "Continue the task" goes on with one that was stopped or cut off in the last day, from the steps it had done. See [Picking up a task](control.md#picking-up-a-task). |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
 | **Answers you don't want to hear** | "Answer without speaking" shows the answer in the panel and doesn't read it aloud. |
 | **Plain-language dates** | "Tomorrow", "Thursday", "since this morning" are worked out from the current date, time and your time zone, which are sent with every question. |
@@ -338,6 +340,7 @@ only that one. See [delivery and retries](always-on.md#1-choose-notification-cha
 | `history` | What Groot changed (`--days N`, default 7; `--json`). |
 | `todos` | Lists your open to-dos (`--json` for the helper). |
 | `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). `tasks stop <id>` stops one that goes on in the background. |
+| `background <id>` | Follows a task in the background as JSON lines, which is what lets it run; for the helper. `--stop` stops it. |
 | `todo-done <id>` | Marks a to-do done. |
 | `memory` | What Groot has learned about you: list, `add "…"` or `forget <id>`. |
 | `timeline` | Questions, replies and what went wrong, redacted (`--steps`, `--search`, `--hours`). |
@@ -370,6 +373,8 @@ Local only, and every route except `/health` needs the bearer token from
 | `POST /actions/{action_id}/reject` | Drop one. |
 | `GET /history` | What Groot changed in the last `days` days (default 7, up to `GROOT_RETENTION_DAYS`). |
 | `GET /tasks` | Queued, running and recent tasks, with notes and saved context. |
+| `GET /background/{run_id}` | Follow a task in the background, one JSON line per event; it runs while it is followed. |
+| `POST /background/{run_id}/stop` | Stop it. |
 | `POST /tasks/{task_id}/stop` | Stops a task that goes on in the background. |
 | `GET /finished` | The next answer for this device from work in the background, waiting up to `wait` seconds for one. |
 | `GET /todos` | Open to-dos. |
@@ -411,7 +416,7 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `groot.db` | Usage log, pending proposals, history (kinds and ids only), alert, briefing and heads-up records (ids and dates only). |
 | `reminders.db` | Your reminders. |
 | `todos.db` | Your to-dos. |
-| `tasks.db` | Tasks you asked for: title, status, your corrections, progress and context notes. Finished ones go after `GROOT_TASK_RETENTION_DAYS` (7). |
+| `tasks.db` | Tasks you asked for: title, status, your corrections, steps, progress and context notes, and for an unfinished one what you asked, redacted, for a day. Finished ones go after `GROOT_TASK_RETENTION_DAYS` (7). |
 | `workspace.db` | Notebook entries, the text of files you added, revision history, full-text search and agent runs. |
 | `workspace-files/` | Groot's copies of the files you added to a workspace. |
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
@@ -444,7 +449,7 @@ Mail-derived records, proposals and history entries are deleted after
 - **Talk around you**: words Groot judges weren't meant for it get no answer and are never put in the journal. They do reach the model that judges them, and the conversation trace.
 - **The screen only when you ask**: the front window is captured only when you press ⌥⇧S or tick the box, and the whole display only after each step of a task you asked for, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
 - **Fills never submit**: typed at the cursor, no key pressed, terminals and password fields refused.
-- **Steps on your Mac only while you watch**: only during a question you asked from the helper, Esc stops them for good, and the helper's own rules (not the model) refuse terminals, password managers, System Settings and password fields, and ask you before Send/Buy/Delete/Shut Down-style clicks and Return in messaging apps. A task's screenshots are other people's text, and they are never saved.
+- **Steps on your Mac only while you watch**, unless you say "in the background" (then only named presses in windows behind yours, asking about more buttons): only during a question you asked from the helper, Esc stops them for good, and the helper's own rules (not the model) refuse terminals, password managers, System Settings and password fields, and ask you before Send/Buy/Delete/Shut Down-style clicks and Return in messaging apps. A task's screenshots are other people's text, and they are never saved.
 - **Your voice stays on your Mac**: speech is recognized on the device.
 - **OCP locked down**: local only, Claude Code's own tools off, no cache, token kept out of process listings.
 - **Secrets never echoed**: errors from Telegram, Discord or Google never include tokens.
@@ -490,6 +495,7 @@ All in `.env` (see `.env.example`).
 | `GROOT_CODE_MODE` | `true` | Call the tools of big added servers from sandboxed code ([code-mode.md](code-mode.md)). |
 | `GROOT_MAX_TOOL_ROUNDS` | `8` | Tool-call rounds per question. |
 | `GROOT_CONTROL_MAX_STEPS` | `40` | Rounds a task on your Mac may take once its first step has run. |
+| `GROOT_BACKGROUND_MAX_STEPS` | `100` | Rounds a task in the background may take. |
 | `GROOT_PLANNED_MAX_STEPS` | `200` | Rounds a long task may take once Groot has made a plan for it ([control.md](control.md#long-tasks)). |
 | `GROOT_VOICE_EARLY_TRANSCRIPTION` | `true` | Whisper and MLX recognizers start during the pause at the end of a question, so it is recognized sooner. |
 | `GROOT_INSTANT_COMMANDS` | `true` | Scrolling, tab switching, going back, moving a window to another display, and clicking or typing something you name run at once, without the model. |

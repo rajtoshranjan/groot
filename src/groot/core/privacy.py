@@ -94,7 +94,8 @@ class Privacy:
             Kept(
                 "tasks",
                 "Finished tasks",
-                "What you asked for and the notes Groot took while doing it.",
+                "What you asked for, and the steps and notes Groot took while doing it. All "
+                "you said for an unfinished one is kept for a day, so it can go on.",
                 str(settings.tasks_path),
                 _days(settings.task_retention_days),
             ),

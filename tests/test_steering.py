@@ -353,10 +353,10 @@ async def test_a_queued_task_slow_to_reach_the_board_is_still_closed(
     steps: list[Step] = [after(gate, text_turn("Opened Notes.")), text_turn("Calendar open.")]
     open_task = TaskBoard.open
 
-    async def slowly(self: TaskBoard, title: str, *, queued: bool) -> str | None:
+    async def slowly(self: TaskBoard, title: str, *, queued: bool, **more: Any) -> str | None:
         if queued:
             await asyncio.sleep(0.1)
-        return await open_task(self, title, queued=queued)
+        return await open_task(self, title, queued=queued, **more)
 
     monkeypatch.setattr(TaskBoard, "open", slowly)
     async with rig(settings, steps) as r:

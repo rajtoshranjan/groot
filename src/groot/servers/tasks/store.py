@@ -2,12 +2,13 @@
 
 A task is one thing the user asked Groot to do: its title, where it stands
 (queued, active, paused, in the background, done, failed, stopped by the user, or interrupted when
-Groot went away), the corrections the user made
-while it ran, the progress notes the model left and, for a long one, its plan:
-the parts, and what each turned up. Context notes belong to no
-task: facts about the work that later tasks can reuse. Kept apart from the
-request log, which never holds what was asked, and dropped after the
-retention period. Migrations are append-only, as in storage/database.py.
+Groot went away or an error cut it off), the corrections the user made while it ran, the
+steps it took, the progress notes the model left and, for a long one, its plan: the parts,
+and what each turned up. A task that is not finished also keeps the whole request, redacted,
+so it can be picked up again; it goes once the task is done or has failed for good. Context
+notes belong to no task: facts about the work that later tasks can reuse. Kept apart from
+the request log, which never holds what was asked, and dropped after the retention period.
+Migrations are append-only, as in storage/database.py.
 """
 
 import os
@@ -53,6 +54,11 @@ MIGRATIONS: tuple[str, ...] = (
         PRIMARY KEY (task_id, position)
     );
     """,
+    # 4: what an unfinished task needs to be picked up again.
+    """
+    ALTER TABLE tasks ADD COLUMN request TEXT;
+    ALTER TABLE tasks ADD COLUMN background INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 
@@ -66,11 +72,15 @@ class Status(StrEnum):
     FAILED = "failed"
     # The user stopped it.
     STOPPED = "stopped"
-    # Groot went away while it was open.
+    # Groot went away while it was open, or an error or the step limit cut it off.
     INTERRUPTED = "interrupted"
 
 
 OPEN = (Status.QUEUED, Status.ACTIVE, Status.PAUSED, Status.BACKGROUND)
+# Can be picked up where it was left.
+UNFINISHED = (Status.STOPPED, Status.INTERRUPTED)
+# Over: what was asked is no longer needed.
+FINISHED = (Status.DONE, Status.FAILED)
 # An open task untouched this long has no run behind it any more (a pause
 # itself ends after 10 minutes).
 STALE_AFTER = timedelta(minutes=30)
@@ -78,6 +88,8 @@ STALE_AFTER = timedelta(minutes=30)
 
 class NoteKind(StrEnum):
     PROGRESS = "progress"
+    # A step Groot did on the Mac, in a few words.
+    STEP = "step"
     CORRECTION = "correction"
     CONTEXT = "context"
 
@@ -115,12 +127,20 @@ class Task:
     created_at: datetime
     updated_at: datetime
     notes: list[Note] = field(default_factory=list)
+    # The whole request, redacted, while the task may still be picked up.
+    request: str | None = None
+    background: bool = False
+
     plan: list[Part] = field(default_factory=list)
 
     @property
     def left(self) -> int:
         """How many parts of the plan are still to do."""
         return sum(part.status is PartStatus.TODO for part in self.plan)
+
+    def texts(self, kind: NoteKind) -> list[str]:
+        """Its notes of one kind, oldest first."""
+        return [note.text for note in self.notes if note.kind is kind]
 
 
 class TaskStore:
@@ -140,13 +160,38 @@ class TaskStore:
                 self._conn.executescript(script)
                 self._conn.execute(f"PRAGMA user_version = {number}")
 
-    def add(self, title: str, status: Status, now: datetime) -> Task:
-        task = Task(f"t{secrets.token_hex(3)}", title, status, now, now)
+    def add(
+        self,
+        title: str,
+        status: Status,
+        now: datetime,
+        *,
+        request: str | None = None,
+        background: bool = False,
+    ) -> Task:
+        task = Task(
+            f"t{secrets.token_hex(3)}",
+            title,
+            status,
+            now,
+            now,
+            request=request,
+            background=background,
+        )
         with self._conn:
             self._conn.execute(
-                "INSERT INTO tasks (id, title, status, created_at, updated_at, owner) "
-                "VALUES (?,?,?,?,?,?)",
-                (task.id, title, status.value, _utc(now), _utc(now), self._owner),
+                "INSERT INTO tasks (id, title, status, created_at, updated_at, owner, request,"
+                " background) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    task.id,
+                    title,
+                    status.value,
+                    _utc(now),
+                    _utc(now),
+                    self._owner,
+                    request,
+                    background,
+                ),
             )
         return task
 
@@ -157,7 +202,30 @@ class TaskStore:
         return cursor.rowcount == 1
 
     def set_status(self, task_id: str, status: Status, now: datetime) -> bool:
-        return self._update(task_id, "status", status.value, now)
+        changed = self._update(task_id, "status", status.value, now)
+        if status in FINISHED:
+            with self._conn:
+                self._conn.execute("UPDATE tasks SET request = NULL WHERE id = ?", (task_id,))
+        return changed
+
+    def set_background(self, task_id: str, background: bool, now: datetime) -> bool:
+        with self._conn:
+            cursor = self._conn.execute(
+                "UPDATE tasks SET background = ?, updated_at = ? WHERE id = ?",
+                (background, _utc(now), task_id),
+            )
+        return cursor.rowcount == 1
+
+    def unfinished(self, since: datetime) -> Task | None:
+        """The latest task that was cut off after `since` and can be picked up."""
+        marks = ",".join("?" * len(UNFINISHED))
+        found = self._select(
+            f"WHERE status IN ({marks}) AND request IS NOT NULL AND updated_at >= ?"
+            " ORDER BY updated_at DESC LIMIT 1",
+            *UNFINISHED,
+            _utc(since),
+        )
+        return found[0] if found else None
 
     def set_title(self, task_id: str, title: str, now: datetime) -> bool:
         return self._update(task_id, "title", title, now)
@@ -262,6 +330,15 @@ class TaskStore:
                 "DELETE FROM notes WHERE task_id IS NULL AND created_at < ?", (_utc(before),)
             )
 
+    def forget_requests(self, before: datetime) -> None:
+        """Drops the whole requests of tasks nobody picked up in time."""
+        marks = ",".join("?" * len(OPEN))
+        with self._conn:
+            self._conn.execute(
+                f"UPDATE tasks SET request = NULL WHERE updated_at < ? AND status NOT IN ({marks})",
+                (_utc(before), *OPEN),
+            )
+
     def _update(self, task_id: str, column: str, value: str, now: datetime) -> bool:
         with self._conn:
             cursor = self._conn.execute(
@@ -279,13 +356,15 @@ class TaskStore:
 
     def _select(self, where: str, *params: str) -> list[Task]:
         rows = self._conn.execute(
-            f"SELECT id, title, status, created_at, updated_at FROM tasks {where}", params
+            "SELECT id, title, status, created_at, updated_at, request, background"
+            f" FROM tasks {where}",
+            params,
         ).fetchall()
         tasks = []
         for r in rows:
             notes = self._conn.execute(
                 "SELECT id, kind, text, created_at FROM notes WHERE task_id = ?"
-                " ORDER BY created_at",
+                " ORDER BY created_at, rowid",
                 (r["id"],),
             )
             tasks.append(
@@ -296,6 +375,8 @@ class TaskStore:
                     created_at=datetime.fromisoformat(r["created_at"]),
                     updated_at=datetime.fromisoformat(r["updated_at"]),
                     notes=[_note(n) for n in notes],
+                    request=r["request"],
+                    background=bool(r["background"]),
                     plan=self._plan(r["id"]),
                 )
             )
