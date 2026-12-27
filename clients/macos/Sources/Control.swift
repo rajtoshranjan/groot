@@ -10,7 +10,9 @@
 // A task works in one app at a time: the one in front when the user asked, or
 // the one Groot opened or last clicked. Before each step that app is brought to
 // the front (to its desktop, if it is on another), because macOS drops clicks
-// on windows of an app that isn't. The user's own pointer is never moved.
+// on windows of an app that isn't. Once the user has gone to another app, theirs
+// stays in front instead, and Groot works behind it as far as it can
+// (ControlBehind.swift). The user's own pointer is never moved.
 // Every step waits until the screen has answered it (ControlScreen.swift), then
 // answers with a screenshot of the display that app is on, without Groot's own
 // windows or any off-limits app. With several displays, the model may look at
@@ -57,6 +59,15 @@ final class Controller {
     /// A display the model asked to see; screenshots follow the task's app again
     /// once a step picks an app.
     private var chosenDisplay: CGDirectDisplayID?
+    private let userPlace = UserPlace()
+    /// The app the user was in when a step took the front from it, until they get it back.
+    private var lent: NSRunningApplication?
+    /// Whether a step of this task has needed an app in front yet.
+    private var tookFront = false
+    /// How long a step waits for the user to pause before it is given up.
+    @TaskLocal private static var stepDeadline: ContinuousClock.Instant?
+    private var lastOutline: (CGWindowID, WindowOutline)?
+    private static let turnWithin = Duration.seconds(60)
     private(set) var didControl = false
     /// An armed conversation is on: apps keep the settings Groot turned on to
     /// see their pages (`Elements`) from one question to the next, so each
@@ -95,6 +106,8 @@ final class Controller {
         if ContinuousClock.now - geometryTaken > Self.geometryLifetime { geometry = nil }
         confirmation?.resolve(.no)
         targetApp = Self.appInUse()
+        tookFront = false
+        userPlace.begin()
         heard(words, deliberate: deliberate)
         overlay.change { $0.endQuestion() }
     }
@@ -117,6 +130,8 @@ final class Controller {
         state = .idle
         releaseHeld()
         pointer.hide()
+        giveBackFront()
+        userPlace.end()
         targetApp = nil
         ControlWindow.statusApp = nil
         // A card left from this question must not answer a later one.
@@ -182,7 +197,8 @@ final class Controller {
         let action = command["action"] as? String ?? "?"
         var reply: JSON
         do {
-            reply = try await respond(command)
+            lastOutline = nil
+            reply = try await Self.$stepDeadline.withValue(started + .seconds(90)) { try await respond(command) }
         } catch let answer as CardReply {
             // The words go apart from the note: they are the user's, not the screen's.
             reply = [
@@ -195,6 +211,8 @@ final class Controller {
         let worked = (reply["ok"] as? Bool) == true
         consent.after(
             action, changed: changedScreen, typed: worked && action == "type" ? targetApp.flatMap(draft) : nil)
+        // Within a batch the front is kept: the next step may need it too.
+        if held.isEmpty, !worked || command["observe"] as? Bool != false { giveBackFront() }
         let total = ContinuousClock.now - started
         // The step's kind and outcome only: its reason may name what is on screen.
         let outcome = worked ? "ok" : reply["said"] == nil ? "refused or failed" : "answered in words"
@@ -249,16 +267,18 @@ final class Controller {
         guard (command["observe"] as? Bool) ?? !Self.observeless.contains(action) else {
             return ["ok": true, "note": note]
         }
+        let isAway = userPlace.isAway(from: targetApp)
+        if isAway, chosenDisplay == nil { return try await lookBehind(note) }
         // The step itself may have put another app in front (a link that opens
         // Zoom) or quit the task's app: carry on there instead of pulling the
         // old one back, which would undo the step.
         let front = Self.controllable(NSWorkspace.shared.frontmostApplication)
-        if targetApp === before, let front, front.processIdentifier != before?.processIdentifier,
+        if !isAway, targetApp === before, let front, front.processIdentifier != before?.processIdentifier,
             ["click", "key", "key_up", "mouse_up", "type", "drag"].contains(action) || before?.isTerminated == true
         {
             targetApp = front
         }
-        try? await bringForward()
+        if !isAway { try? await bringForward() }
         if action == "screenshot", command["controls"] as? Bool == true,
             Permissions.screenRecording, Permissions.accessibility,
             let front = Self.controllable(NSWorkspace.shared.frontmostApplication),
@@ -274,12 +294,13 @@ final class Controller {
         return ["ok": true, "note": note, "screen": try await screenshot()]
     }
 
-    private static func ms(_ duration: Duration) -> Int {
+    static func ms(_ duration: Duration) -> Int {
         let (seconds, attoseconds) = duration.components
         return max(0, Int(seconds) * 1000 + Int(attoseconds / 1_000_000_000_000_000))
     }
 
     private func checkActive() throws {
+        if let deadline = Self.stepDeadline, ContinuousClock.now >= deadline { throw HelperError("The step timed out.") }
         switch state {
         case .idle: throw HelperError("Groot acts on this Mac only while answering a question from the helper.")
         case .stopped: throw HelperError("The user stopped the task with Esc. Stop and say so.")
@@ -360,6 +381,10 @@ final class Controller {
         let pixel = command["x"] == nil && name != nil ? nil : try Self.pixel(command)
         let button = try MouseButton.named(command["button"])
         let clicks = min(3, max(1, Int(try Self.number(command, "clicks"))))
+        let isPlain = button == .left && clicks == 1 && held.isEmpty && (command["modifiers"] as? [String] ?? []).isEmpty
+        if isPlain, userPlace.isAway(from: targetApp), let note = try await pressBehind(at: pixel, named: name) {
+            return note
+        }
         let original: Target
         do {
             changedScreen = false
@@ -413,6 +438,78 @@ final class Controller {
         let times = ["", "Double-", "Triple-"][clicks - 1]
         let what = (times.isEmpty ? kind : times + kind.lowercased()) + "clicked"
         return try await settled(watch, (what.prefix(1).uppercased() + what.dropFirst()) + ".")
+    }
+
+    /// Presses a control of the task's window without taking the front from the
+    /// user. Nil when only a click in front can do it: a menu, a field, or
+    /// something Accessibility can't press or tell apart.
+    private func pressBehind(at pixel: (x: Int, y: Int)?, named name: String?) async throws -> String? {
+        guard let app = targetApp, let seen = WindowBehind.main(of: app) else { return nil }
+        let point = try pixel.flatMap { try pointNow($0, in: seen.window) }
+        if pixel != nil && point == nil { return nil }
+        let before = await seen.read()
+        guard let control = try seen.control(named: name, at: point, in: before), let element = control.element,
+            await WindowBehind.offMain({ WindowBehind.offersPress(element) })
+        else {
+            if pixel == nil, let name, !before.says(name), MenuBar.statusIcon(named: name) == nil, MenuBar.item(named: name, of: app.processIdentifier) == nil {
+                throw HelperError("There is no control named “\(name)” in \(seen.name)'s window.")
+            }
+            return nil
+        }
+        if try await check(seen.decision(on: control, as: name), in: app, seen.window) {
+            // The window may have changed while the card was up.
+            guard let now = try seen.control(named: name, at: point, in: await seen.read()), now.names == control.names,
+                now.element.map({ CFEqual($0, element) }) == true
+            else { throw HelperError("The target changed before Groot could act.") }
+        }
+        try checkActive()
+        let user = NSWorkspace.shared.frontmostApplication, started = ContinuousClock.now
+        let result = await WindowBehind.offMain {
+            // An app that opens a dialog of its own answers late.
+            AXUIElementSetMessagingTimeout(element, 0.3)
+            return AXUIElementPerformAction(element, kAXPressAction as CFString)
+        }
+        // One that didn't answer in time is never pressed again: it may well have worked.
+        guard result == .success || result == .cannotComplete else {
+            throw HelperError("\(seen.name) didn't let Groot press “\(control.name)”.")
+        }
+        let changed = try await answered(seen, from: before)
+        // Some apps come forward by themselves when they open something.
+        if Self.inFront(app), let user, !UserPlace.switched(within: ContinuousClock.now - started) {
+            userPlace.giveBack(to: user)
+        }
+        return "Clicked “\(control.name)”." + (changed ? "" : " The screen didn't change.")
+    }
+
+    /// Where `pixel` of the latest screenshot is in `window` now. Nil when it was in another.
+    private func pointNow(_ pixel: (x: Int, y: Int), in window: ControlWindow) throws -> CGPoint? {
+        guard let geometry else { return nil }
+        let point = try geometry.point(x: pixel.x, y: pixel.y)
+        guard let seen = geometry.windows.first(where: { $0.frame.contains(point) }), seen.id == window.id,
+            seen.frame.size == window.frame.size
+        else { return nil }
+        return CGPoint(
+            x: point.x + window.frame.minX - seen.frame.minX, y: point.y + window.frame.minY - seen.frame.minY)
+    }
+
+    /// Reads the window until it has changed and then holds still. False when
+    /// nothing changed in the time a press takes to show.
+    private func answered(_ seen: WindowBehind, from before: WindowOutline) async throws -> Bool {
+        let started = ContinuousClock.now
+        defer { settleTime += ContinuousClock.now - started }
+        var last = before.lines, changed = false
+        var end = started + .milliseconds(1500)
+        while true {
+            try await pause(seconds: 0.2)
+            let outline = await seen.read()
+            lastOutline = (seen.window.id, outline)
+            let lines = outline.lines
+            let same = lines == last
+            if !same && !changed { end = min(end, ContinuousClock.now + .milliseconds(500)) }
+            changed = changed || !same
+            if changed && (same || endsTask) || ContinuousClock.now >= end { return changed }
+            last = lines
+        }
     }
 
     /// Shows Groot's pointer where a step is about to act (gliding there with
@@ -698,7 +795,7 @@ final class Controller {
     }
 
     /// At most `limit` characters on one line, with line breaks shown as ⏎.
-    static func clip(_ text: String, _ limit: Int, fromEnd: Bool = false) -> String {
+    nonisolated static func clip(_ text: String, _ limit: Int, fromEnd: Bool = false) -> String {
         let line = text.replacingOccurrences(of: "\r\n", with: "⏎").replacingOccurrences(of: "\n", with: "⏎")
             .replacingOccurrences(of: "\r", with: "⏎")
         guard line.count > limit else { return line }
@@ -820,6 +917,11 @@ final class Controller {
         defer { settleTime += clock.now - started }
         while true {
             try checkActive()
+            if userPlace.isAway(from: targetApp), let app = targetApp, let seen = WindowBehind.main(of: app) {
+                if await seen.read().says(name) { return "“\(name)” is there." }
+                // Reading a whole window costs its app something.
+                try await pause(seconds: 0.5)
+            }
             let app = targetApp.flatMap { $0.isTerminated ? nil : $0 }
                 ?? Self.controllable(NSWorkspace.shared.frontmostApplication)
             if let app,
@@ -911,6 +1013,7 @@ final class Controller {
         guard title == nil || here != nil || !elsewhere.isEmpty else {
             throw HelperError("\(appName) has no window titled like “\(title ?? "")”.")
         }
+        try await takeTurn(toOpen: true)
         let watch = try await watching(everyDisplay: true)
         if let here { Self.show(here) }
         // Kept even when it fails: a key meant for this app must not reach the one before it.
@@ -959,7 +1062,6 @@ final class Controller {
             guard ContinuousClock.now < end else {
                 // What it asks has to be seen, and answered there.
                 targetApp = open
-                try? await bringForward()
                 throw HelperError("\(found) hasn't quit: it may be asking about unsaved work. Look at the screen.")
             }
             try await Task.sleep(for: .milliseconds(50))
@@ -1201,8 +1303,10 @@ final class Controller {
         let url = try Apps.find(name)
         // Already in front: nothing has to launch or draw, so no long wait.
         let front = NSWorkspace.shared.frontmostApplication?.bundleURL?.standardizedFileURL == url.standardizedFileURL
+        if !front { try await takeTurn(toOpen: true) }
         let watch = try await watching(everyDisplay: true)
         let app = try await NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        if !front && Self.inFront(app) { tookFront = true }
         targetApp = app
         let named = url.deletingPathExtension().lastPathComponent
         let note = front ? "\(named) is already in front." : try await settled(watch, "Opened \(named).", .opening)
@@ -1227,9 +1331,12 @@ final class Controller {
         if case .refuse(let reason) = ControlRules.app(Bundle(url: browser)?.bundleIdentifier ?? "") {
             throw HelperError(reason)
         }
+        let previous = NSWorkspace.shared.frontmostApplication
+        try await takeTurn(toOpen: true)
         let watch = try await watching(everyDisplay: true)
         let app = try await NSWorkspace.shared.open(
             [url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
+        if previous?.processIdentifier != app.processIdentifier && Self.inFront(app) { tookFront = true }
         targetApp = app
         return try await settled(watch, "Opened the address.", .opening)
     }
@@ -1371,6 +1478,53 @@ final class Controller {
         return screen
     }
 
+    /// The task's window where it is, behind the app the user went to.
+    private func lookBehind(_ note: String) async throws -> JSON {
+        guard let app = targetApp, let seen = WindowBehind.main(of: app) else {
+            geometry = nil
+            return ["ok": true, "note": "\(note) The user is working in another app, and the task's shows no window."]
+        }
+        let about = "\(note) The user is working in another app, so \(seen.name) stays behind it: click its controls by "
+            + "`element`. Typing, keys and scrolling wait until the user pauses, so send those in one do_steps call."
+        guard Permissions.screenRecording, !(seen.stopsDrawing && seen.isHidden) else {
+            geometry = nil
+            let outline: WindowOutline
+            if let cached = lastOutline, cached.0 == seen.window.id { outline = cached.1 } else { outline = await seen.read() }
+            try checkActive()
+            return ["ok": true, "note": "\(about) Its window now, as text:\n\(outline.start())"]
+        }
+        return ["ok": true, "note": about, "screen": try await picture(of: seen)]
+    }
+
+    /// One window as a JPEG, without whatever covers it.
+    private func picture(of seen: WindowBehind) async throws -> JSON {
+        let clock = ContinuousClock()
+        let started = clock.now
+        defer { captureTime += clock.now - started }
+        let displays = Display.all(), frame = seen.window.frame
+        guard let shown = Display.most(of: frame, in: displays) ?? displays.first else {
+            throw HelperError("Groot couldn't find a display.")
+        }
+        let filter = try await seen.filter()
+        let scale = Double(filter.pointPixelScale)
+        let shrink = min(1, ScreenGrab.longestEdge / max(frame.width * scale, frame.height * scale, 1))
+        let config = SCStreamConfiguration()
+        config.width = max(1, Int(frame.width * scale * shrink))
+        config.height = max(1, Int(frame.height * scale * shrink))
+        config.showsCursor = false
+        config.ignoreShadowsSingleWindow = true
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        try checkActive()
+        let view = Geometry(
+            windows: [seen.window], width: image.width, height: image.height,
+            pointsPerPixel: frame.width / Double(image.width), display: shown.id, bounds: shown.bounds,
+            origin: frame.origin, alone: seen.window)
+        var screen = try Self.encoded(image, view, display: shown, of: displays.count)
+        screen["app"] = "the user's own. This is \(seen.name)'s window, behind it"
+        geometry = view
+        return screen
+    }
+
     /// A part of the latest screenshot, at the display's own resolution: for
     /// small text, icons and precise points. Coordinates after it are pixels
     /// of the zoomed picture, until the next screenshot.
@@ -1392,29 +1546,41 @@ final class Controller {
         let region = CGRect(
             x: corner.x, y: corner.y, width: Double(right - x) * latest.pointsPerPixel,
             height: Double(bottom - y) * latest.pointsPerPixel)
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let displays = Display.all()
-        guard let shown = displays.first(where: { $0.id == latest.display }),
-            let display = content.displays.first(where: { $0.displayID == latest.display })
-        else { throw HelperError("That display is gone. Take a new screenshot.") }
-        let filter = SCContentFilter(
-            display: display, excludingApplications: content.applications.filter(Self.hidden), exceptingWindows: [])
+        guard let shown = displays.first(where: { $0.id == latest.display }) else {
+            throw HelperError("That display is gone. Take a new screenshot.")
+        }
+        let filter: SCContentFilter
+        if let alone = latest.alone {
+            guard let seen = targetApp.flatMap(WindowBehind.main), seen.window == alone else {
+                throw HelperError("That window has closed or moved. Take a new screenshot.")
+            }
+            filter = try await seen.filter()
+        } else {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard let display = content.displays.first(where: { $0.displayID == latest.display }) else {
+                throw HelperError("That display is gone. Take a new screenshot.")
+            }
+            filter = SCContentFilter(
+                display: display, excludingApplications: content.applications.filter(Self.hidden), exceptingWindows: [])
+        }
         let scale = Double(filter.pointPixelScale)
         let native = (width: region.width * scale, height: region.height * scale)
         let shrink = min(1, ScreenGrab.longestEdge / max(native.width, native.height, 1))
         let config = SCStreamConfiguration()
-        // In the display's own points, from its top-left corner.
-        config.sourceRect = region.offsetBy(dx: -latest.bounds.minX, dy: -latest.bounds.minY)
+        // In points from the top-left corner of what is captured.
+        let base = latest.alone?.frame ?? latest.bounds
+        config.sourceRect = region.offsetBy(dx: -base.minX, dy: -base.minY)
         config.width = max(1, Int(native.width * shrink))
         config.height = max(1, Int(native.height * shrink))
         config.showsCursor = false
-        let windows = ControlWindow.visible()
+        let windows = latest.alone.map { [$0] } ?? ControlWindow.visible()
         let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
         try checkActive()
         let zoomed = Geometry(
             windows: windows, width: image.width, height: image.height,
             pointsPerPixel: region.width / Double(image.width), display: latest.display, bounds: latest.bounds,
-            origin: region.origin)
+            origin: region.origin, alone: latest.alone)
         var screen = try Self.encoded(image, zoomed, display: shown, of: displays.count)
         screen["region"] = ["x": x, "y": y, "width": right - x, "height": bottom - y]
         screen["zoom"] = latest.pointsPerPixel / zoomed.pointsPerPixel
@@ -1473,12 +1639,15 @@ final class Controller {
     /// may put a window on any of them) just before a step acts. Nil without
     /// Screen Recording: the step then waits a fixed time.
     private func watching(everyDisplay: Bool = false) async throws -> ScreenWatch? {
+        try checkActive()
         guard Permissions.screenRecording else { return nil }
         let displays = Display.all()
         let watched =
             everyDisplay
             ? displays.map(\.id) : taskDisplay(displays, windows: ControlWindow.visible()).map { [$0.id] } ?? []
-        return try await ScreenWatch.start(watched, hidden: Self.hidden)
+        let watch = try await ScreenWatch.start(watched, hidden: Self.hidden)
+        try checkActive()
+        return watch
     }
 
     /// `note` once the screen has answered the step, saying so when nothing
@@ -1507,6 +1676,12 @@ final class Controller {
     private func ask(_ what: String, for commit: Commit?, review seconds: Double? = nil) async -> CardAnswer {
         let confirmation = Confirmation(what, commit: commit, panel: panel, review: seconds)
         self.confirmation = confirmation
+        let timeout = Task { [weak confirmation] in
+            guard let deadline = Self.stepDeadline else { return }
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            confirmation?.resolve(.no)
+        }
+        defer { timeout.cancel() }
         let answer = await confirmation.ask(voice: voice)
         self.confirmation = nil
         // The card must be gone before the step it allowed, so nothing lands
@@ -1524,6 +1699,7 @@ final class Controller {
     private func check(
         _ decision: ControlDecision, in app: NSRunningApplication, _ window: ControlWindow? = nil
     ) async throws -> Bool {
+        try checkActive()
         switch decision {
         case .allow: return false
         case .refuse(let reason): throw HelperError(reason)
@@ -1589,6 +1765,9 @@ final class Controller {
         let pid = app.processIdentifier
         let inFront = { NSWorkspace.shared.frontmostApplication?.processIdentifier == pid }
         if inFront() { return }
+        try await takeTurn()
+        try checkActive()
+        if inFront() { return }
         // macOS may leave an app with no window behind the one in front.
         let failure = {
             HelperError(Self.isWindowless(pid) ? Self.windowless(name) : "Groot couldn't bring \(name) to the front.")
@@ -1602,6 +1781,7 @@ final class Controller {
             try await Task.sleep(for: .milliseconds(50))
             waited += 1
         }
+        tookFront = true
         // Switching desktops animates: wait for the app's windows to appear.
         waited = 0
         while waited < 20, !ControlWindow.visible().contains(where: { $0.pid == pid }) {
@@ -1622,6 +1802,35 @@ final class Controller {
             last = frame
             try await Task.sleep(for: .milliseconds(30))
         }
+    }
+
+    /// Before a step takes the front: when the user is working in another app,
+    /// waits until they come back or pause, and remembers to give it back. The
+    /// app a task opens first is what they are waiting for: that comes at once.
+    private func takeTurn(toOpen: Bool = false) async throws {
+        try checkActive()
+        if toOpen, !tookFront { return }
+        let end = ContinuousClock.now + Self.turnWithin
+        while userPlace.isAway(from: targetApp) {
+            try checkActive()
+            if UserPlace.handsAreStill(), !isAsking {
+                lent = NSWorkspace.shared.frontmostApplication
+                return
+            }
+            guard ContinuousClock.now < end else {
+                throw HelperError(
+                    "Not done: this step needs the front, and the user is busy in another app. Do what can be done by "
+                        + "clicking controls by `element`; otherwise stop and say what is left.")
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    /// Puts back the app a step took the front from, unless the user has moved on.
+    private func giveBackFront() {
+        guard let user = lent else { return }
+        lent = nil
+        if !userPlace.isAway(from: targetApp) { userPlace.giveBack(to: user) }
     }
 
     /// Puts `window` above its app's other windows, so it takes the click
@@ -1779,8 +1988,10 @@ struct Geometry {
     /// The display the screenshot showed, and where it was then.
     let display: CGDirectDisplayID
     let bounds: CGRect
-    /// Where the picture's top-left pixel is: the display's corner, or a zoom's.
+    /// Where the picture's top-left pixel is: the display's corner, a window's or a zoom's.
     let origin: CGPoint
+    /// The window it shows alone, wherever that is and whatever covers it.
+    var alone: ControlWindow?
     /// A point for the marker alone, or nil to use the usual guarded window target.
     func markerPoint(at pixel: (x: Int, y: Int), dragging: Bool) throws -> CGPoint? {
         let seen = try point(x: pixel.x, y: pixel.y)
