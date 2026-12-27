@@ -199,13 +199,32 @@ music and Groot's own answer are heard like any voice. On a Mac, `voice_mic`
 any app, a video, or Groot's own answer, is taken out before anything
 listens, so it neither drowns your voice nor reaches Groot as words: lyrics
 are not heard as a follow-up question or a stop phrase. Background noise is
-lowered too. While you speak, macOS turns other audio down a little, and back
-up when you stop. It needs a second to adjust when a sound starts, so the
+lowered too. macOS would turn other audio down while the microphone is open;
+the helper undoes that, so your music keeps its volume. It needs a second to adjust when a sound starts, so the
 first words of a new song can still get through.
 
+A faint rest of the sound stays behind, and recognizers turn quiet sound up and
+read words in it. So while another app plays, anything quieter than a voice is
+silenced before anything listens. If Groot doesn't hear you over music, speak
+up a little or move closer. macOS says which apps have sound running; Groot
+reads only that, never what they play. When the microphone or the speakers
+change (headphones connect), the helper starts recording again by itself.
+
 Sound from another device, such as a TV or a speaker in the room, is not
-removed: it is heard like any voice. With the apple microphone, choose
-`voice_input_device` by name (`groot voice-devices`).
+removed: it is heard like any voice. With the apple microphone,
+choose `voice_input_device` by name (`groot voice-devices`).
+
+`voice_mic` `portaudio` records the microphone as is, as on Linux.
+It hears what the speakers play as loud as you, so Groot often
+misses you over a video. On a Mac, words it hears while another app plays count
+only after the wake phrase ("Groot, and Friday?"), or as "stop" to a running
+task; anything else is dropped and Groot waits for its name again. The voice log
+then says `ignored words heard over what this Mac plays`. To be heard over
+music, use `apple`:
+
+```sh
+groot settings set voice_mic apple
+```
 
 ## Settings and engines
 
@@ -343,6 +362,8 @@ detection. Each downloads on first use and returns text after a pause.
 Choose `mlx_whisper` for Large V3 Turbo, `vaani` for Vaani-1 tuned for
 Indian English and Hindi, or `qwen3_asr` for Qwen3 ASR 0.6B in 8-bit precision.
 For CPU recognition, choose `whisper` and select its model separately.
+On an M5 with macOS older than 26.2, Groot has MLX use its GPU code for the M4,
+because the M5's own doesn't compile there.
 Vosk automatically picks Indian English for `en-IN` with its model field blank.
 
 ## Hindi and voices
