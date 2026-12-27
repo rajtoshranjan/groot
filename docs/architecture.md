@@ -45,12 +45,13 @@ those.
 | `integrations/` | Vendor clients: Google OAuth, Calendar MCP, Gmail MCP, the sign-in for Drive, Docs and Sheets (`google/files.py`); the connection to Discord (`discord/bot.py`) | config, domain, errors, tools.connect, tools.registry |
 | `servers/` | First-party MCP servers (`rules`, `memory`, `recall`, `reminders`, `todos`, `tasks`, `workspace`, `whiteboard`, `computer`, `desk`), each runnable as `python -m` | domain, integrations, llm.agent_cli, memory, storage.journal, tools.registry |
 | `voice/` | Shared microphone, wake detection, endpointing, transcription, speech engines, steering a running task, client commands | client, config, domain, errors |
+| `servers/improve/`, `storage/improvements.py`, `storage/telemetry.py` | Groot improving itself: its server, findings and improvements in their own `improve.db`, and a read-only scan of the stored records for failures and slowdowns | config, domain, errors, llm.agent_cli, storage, servers.local, servers.tasks |
 | `client.py` | Authenticated service requests for CLI and voice | api.auth, config, domain, errors |
 | `notify/` | Jobs deliver to each selected banner and to a connected Discord, each with one fixed destination | config, errors, domain, integrations.discord.account (whose bot it is), voice (the engines that read a reminder aloud) |
 | `settings_catalog.py`, `envfile.py` | Settings schema and validated atomic edits for CLI and Mac | config, registries, errors |
 | `bootstrap.py` | Wiring everything together: the only composition root | everything above |
 | `api/` | HTTP routes and bearer auth | core, bootstrap |
-| `cli.py` | The `groot` command | anything |
+| `cli.py`, `improve_cli.py`, `modelbench.py` | The `groot` command; `groot improve`; the model benchmark and its made-up world | anything |
 
 Dependencies point down this table and never form a cycle. Vendor SDKs are
 imported only in `llm/<vendor>.py` and `integrations/<vendor>/`, and the agent

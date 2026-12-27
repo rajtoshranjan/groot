@@ -73,6 +73,7 @@ type Event = Annotated[UserMessage | TimerEvent, Field(discriminator="type")]
 
 
 AGENT_RUN = "workspace__start_run"
+IMPROVEMENT = "improve__start"
 
 
 class Proposal(BaseModel):
@@ -111,6 +112,10 @@ class Proposal(BaseModel):
         if self.tool == AGENT_RUN:
             lines.append("Shares the brief and listed entries and files with the agent provider.")
             lines.append("Usage may cost money.")
+        if self.tool == IMPROVEMENT:
+            lines.append(
+                "Sends this finding and a copy of Groot's code to Claude, on your subscription."
+            )
         return lines
 
     @property

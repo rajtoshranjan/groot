@@ -197,7 +197,7 @@ them when a task needs them and can attach them on your Mac ([more](workspace.md
 | **Remembers on request** | "Remember that Ariel is my manager" is saved at once ("Noted: …"), also when the conversation has seen your screen or mail. |
 | **Update, merge, forget and list** | "Merge the two about coffee" or "Ariel is now my director, update that" rewrites the facts in one step. "Forget that Ariel is my manager" removes the closest learned fact; "what do you remember about me?" lists them. All of it works at any point in a conversation. What you wrote yourself in `profile.md` is never changed. |
 | **About you** | The first page of the board's **Notebook**: lists what Groot has learned, adds a fact in your own words and forgets one (with a few seconds to undo), or opens `profile.md`. The same from a terminal: `groot memory`, `groot memory add "…"`, `groot memory forget <id>`. Forgetting here removes exactly that fact, never a similar one. |
-| **Settings → Privacy** | Everything Groot keeps about you in one place: facts, to-dos, reminders, the tools Groot made, workspaces, past conversations, the timeline, finished tasks and mail records, with how many, the oldest, how long they stay and in which file. Delete all past conversations or the whole timeline, after a card that says what goes; **Show on the Board** opens the ones you can look through there. The same from a terminal: `groot privacy`. |
+| **Settings → Privacy** | Everything Groot keeps about you in one place: facts, to-dos, reminders, the tools Groot made, workspaces, past conversations, the timeline, finished tasks, problems found in Groot and mail records, with how many, the oldest, how long they stay and in which file. Delete all past conversations or the whole timeline, after a card that says what goes; **Show on the Board** opens the ones you can look through there. The same from a terminal: `groot privacy`. |
 | **Why Groot knows something** | Each learned fact says since when, and whether you asked for it ("asked") or it was picked up from what you said ("learned"): in `profile.md`, in **About you** on the board and in `groot memory`. "Why do you think that?" gets the same answer, with your own words while the journal still has them. Facts saved by an older version show only the day. |
 | **Only from you** | It only remembers facts you state yourself, up to 300 characters, links removed, never the same fact twice, at most 200 learned facts. |
 | **Others' text needs your yes** | Once a conversation has read mail, calendar or your screen, Groot checks each change to memory against what you said. If you asked for it, it is done. If you didn't, or it would save something you never said, you see the exact change first and nothing is saved until you click Run. Learning reads only your own words, never Groot's answers, and never keeps passwords, codes or card numbers. |
@@ -337,6 +337,8 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | --- | --- |
 | **`groot stats`** | Week by week: questions you started, voice questions, follow-ups, tokens, typical speed. |
 | **`groot perf`** | Where the time goes, stage by stage: the model's rounds, each tool, Mac steps, and voice's pause and speech to text. Lists the slowest questions and what would help. `groot ask --timing` shows one answer's breakdown. Names and milliseconds only. See [performance.md](performance.md). |
+| **Improves itself** | `groot improve run` finds failures and slow spots in the logs, has Claude Code fix one in a private copy, runs every check and brings you a report to accept or reject. Enable the improve server in Settings → MCP Servers to ask Groot by voice. Nothing is pushed. See [self-improvement.md](self-improvement.md). |
+| **Compares models** | `groot bench-models` gives several models the same 14 made-up tasks and grades them by what happened: done right, speed, rounds and tokens. See [model-comparison.md](model-comparison.md). |
 | **Label your mail** | `groot label-mail --days 7`: mark recent mail surface or ignore with one key each. |
 | **Score the triage** | `groot eval-mail` compares Groot's picks with yours and shows every disagreement with its reason. Target: 27 of 30. |
 
@@ -379,7 +381,9 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | `perf` | Where the time goes (`--days N`, `--slowest N`). |
 | `backlog` | Writes the performance backlog (`--watch` refreshes it every 15 minutes). |
 | `label-mail` / `eval-mail` | Label mail, then score triage. |
-| `bakeoff <file>` | Compares models. |
+| `improve` | Findings and work on Groot itself: `analyze`, `add`, `plan`, `start`, `run`, `show`, `accept`, `reject`, `cancel`, `dismiss`. |
+| `bench-models [model@effort …]` | Compares models on made-up tasks, graded for you (`--repeats N`, `--task`, `--one-by-one`). |
+| `bakeoff <file>` | Compares models on your questions. |
 | `client-settings` | Prints the settings the helper needs. |
 
 ## 15. HTTP API
@@ -455,6 +459,8 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
 | `toolbox.db` | The tools Groot made, what you approved for each and their timers (owner-only). Never what a tool returned. |
 | `rulebook.toml` | Your mail rules. |
+| `improve.db`, `improve/` | What Groot found wrong with itself (counts and times only), the bugs and suggestions you added in your own words, and the report, diff and check logs of each improvement. Kept until you delete them. |
+| `benchmarks/` | Reports of `groot bench-models`. |
 | `api-token`, `google-token.json`, `google-files-token.json`, `chatgpt-auth.json` | Secrets. |
 | `discord-seen` | The id of the last Discord message Groot heard, so those written while it was away are found. |
 | `device-id` | A random id, so that what finished in the background is told where you asked. |
@@ -539,6 +545,8 @@ All in `.env` (see `.env.example`).
 | `GROOT_TRACE_RETENTION_DAYS` | `7` | Days the timeline is kept. |
 | `GROOT_TASK_RETENTION_DAYS` | `7` | Days finished tasks are kept. |
 | `GROOT_LEARN_FROM_TALK` | `true` | Learn lasting facts from what you say, without being told to. |
+| `GROOT_IMPROVE_REPO` | this checkout | The git checkout `groot improve` copies. |
+| `GROOT_IMPROVE_AGENT_MINUTES` | `20` | Minutes a coding agent may take for one attempt. |
 | `GROOT_GOOGLE_SOURCE` | `fixture` | `google` for real data, `fixture` for samples. |
 | `GROOT_FIXTURES_DIR` | `config/fixtures` | Sample data. |
 | `GROOT_GOOGLE_CLIENT_ID` / `GROOT_GOOGLE_CLIENT_SECRET` | empty | Google sign-in app. |
