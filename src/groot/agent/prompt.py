@@ -657,3 +657,40 @@ def build_correction_turn(corrections: list[str], now: datetime, *, overheard: b
         "Follow this from where things are now. Steps you had planned but not run "
         "were not done. Look at the screen again before acting."
     )
+
+
+def build_pick_up(
+    *,
+    stopped: bool,
+    updated: str,
+    corrections: Sequence[str],
+    progress: Sequence[str],
+    steps: Sequence[str],
+    found: Sequence[str] = (),
+    to_do: Sequence[str] = (),
+) -> str:
+    """What goes before the request of a task that was cut off: how far it got.
+    The steps, the notes and the plan may repeat a screen, so they are escaped into a
+    block of their own; the corrections are the user's words."""
+
+    def listed(lines: Sequence[str]) -> str:
+        return "\n".join(f"- {html.escape(line, quote=False)}" for line in lines)
+
+    why = "the user stopped it" if stopped else "it was cut off"
+    parts = [f"Go on with a task you were doing on {updated}, when {why}."]
+    done = ["Steps, oldest first:", listed(steps)] if steps else []
+    done += ["Your progress notes:", listed(progress)] if progress else []
+    done += ["Parts of your plan that are closed, and what you found:", listed(found)] * bool(found)
+    done += ["Parts still to do:", listed(to_do)] * bool(to_do)
+    if done:
+        parts.append("\n".join(["<done_before>", *done, "</done_before>"]))
+    if corrections:
+        parts.append("While it ran, the user added:\n" + "\n".join(f"- {c}" for c in corrections))
+    parts.append(
+        "Look first and compare: the last step may or may not have worked, and things may "
+        "have changed since. Do only what is left. Never repeat a step that sent, posted, "
+        "bought, booked or deleted something: if you can't tell whether it went through, "
+        "stop there and report it. Parts of the request shown as *** or [redacted] were not "
+        "kept: ask for them if you need them. The request was:"
+    )
+    return "\n\n".join(parts)

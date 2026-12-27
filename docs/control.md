@@ -510,3 +510,5 @@ first ([features.md](features.md#18-safety-and-privacy)).
   ([Long tasks](#long-tasks)), and an hour in all.
 - The confirmation rule for Return knows desktop messaging apps by name. In a
   web app such as WhatsApp Web, it relies on the model asking first.
+
+If a Mac task is interrupted, say “continue the task” within a day. Groot checks the current screen and uses the saved request, steps, corrections and plan to pick up where it stopped.

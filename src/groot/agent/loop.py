@@ -5,7 +5,7 @@ import json
 import logging
 import re
 import time
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
@@ -63,6 +63,7 @@ from groot.domain.screen import (
     UNCLEAR,
     ScreenCapture,
 )
+from groot.domain.steps import describe_step
 from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
 from groot.errors import ConfigError, LLMError, ToolError
 from groot.llm.base import (
@@ -129,6 +130,7 @@ class AgentRun:
     reaction: str = ""
     # Whether the answer already went to the voice client sentence by sentence
     # as the model wrote it (`say`), so it must not be said again.
+    on_step: Callable[[str], None] | None = None
     streamed: bool = False
     # Time spent waiting for the model and in each tool, for `groot perf`.
     timings: Timings = field(default_factory=Timings)
@@ -1184,6 +1186,8 @@ class AgentLoop:
             whole=whole,
             tool=tool,
         )
+        if tool is not None and tool.permission is PermissionLevel.LOCAL_CONTROL:
+            _tell_step(run, tool.tool_name, call.arguments, failed=outcome.is_error)
         detail: dict[str, object] = {
             "level": tool.permission.value if tool is not None else "unknown",
             # What would be typed into the user's field is kept as a length only.
@@ -1517,3 +1521,13 @@ def _keep_quiet(run: AgentRun, question: str) -> bool:
         and not run.answer.endswith("?")
         and _ASKS_TO_HEAR.search(question) is None
     )
+
+
+def _tell_step(run: AgentRun, tool: str, arguments: dict[str, object], *, failed: bool) -> None:
+    """Passes on a step that was done. Of several in one call that failed, some
+    may have been; a single one that failed was not."""
+    if run.on_step is None or (failed and tool != "do_steps"):
+        return
+    said = describe_step(tool, arguments)
+    if said is not None:
+        run.on_step(f"Only some of: {said}" if failed else said)

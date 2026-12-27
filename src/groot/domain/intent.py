@@ -657,3 +657,42 @@ def pause_scale(partial: str) -> float:
         # partial words, so the verb says it is a command.
         return COMPLETE
     return 1.0
+
+
+_WAKE = re.compile(r"^(?:(?:okay|ok|hey|groot|please|so|and|now|then|well|alright)[\s,]+)+")
+_THE_TASK = (
+    r"(?:(?:the|my|that|your)\s+)?(?:(?:last|previous|unfinished|stopped|interrupted|earlier)\s+)?"
+    r"(?:background\s+)?(?:task|job|work)"
+)
+_PICK_UP = re.compile(
+    rf"^(?:(?:can|could)\s+you\s+)?(?:(?:resume|continue|finish|pick\s+up|carry\s+on\s+with"
+    rf"|go\s+on\s+with|go\s+back\s+to)\s+{_THE_TASK}"
+    r"|(?:pick\s+up|continue|carry\s+on|resume|start)\s+(?:from\s+)?where\s+(?:you|we|i)"
+    r"\s+(?:left\s+off|stopped))(?:\s+(?:please|now))?$"
+)
+
+
+class PickUp(StrEnum):
+    """How a request to go on with a cut-off task was put."""
+
+    # "continue": means one only when no conversation is open to continue.
+    BARE = "bare"
+    # "resume the last task", "pick up where you left off".
+    NAMED = "named"
+
+
+def picks_up(text: str) -> PickUp | None:
+    """Whether this asks to go on with a task that was cut off."""
+    said = _WAKE.sub("", normal(text))
+    if _picks_up(said):
+        return PickUp.NAMED
+    # "Go ahead" and "go" answer a question, "keep going" repeats a scroll:
+    # they don't ask for an old task.
+    return PickUp.BARE if said in _GO_ON else None
+
+
+_GO_ON = frozenset({"continue", "resume", "carry on", "go on", "you can continue"})
+
+
+def _picks_up(said: str) -> bool:
+    return _PICK_UP.match(said) is not None

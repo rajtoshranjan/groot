@@ -30,6 +30,8 @@ from groot.agent import instant
 from groot.agent.background import Front, Work
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
 from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
+from groot.agent.plan import Plan
+from groot.agent.prompt import build_pick_up
 from groot.agent.routing import Scope, covers, scope_for
 from groot.agent.speech import Say
 from groot.agent.steering import Steering
@@ -49,13 +51,15 @@ from groot.core.events import (
 from groot.core.finished import Finished
 from groot.core.jobs.base import Job, JobResult
 from groot.core.recap import recap_for
-from groot.core.tasks import TaskBoard
+from groot.core.tasks import TaskBoard, Unfinished
 from groot.domain.intent import (
     Intent,
+    PickUp,
     addressed,
     classify,
     in_the_background,
     looks_at_screen,
+    picks_up,
     without_queue_words,
 )
 from groot.domain.redact import redact_text
@@ -383,6 +387,34 @@ class EventHandler:
             self._last_instant = None
             timings = self._record(trace, AgentRun(answer=answer), "ok", provider=INSTANT_PROVIDER)
             return EventResult(request_id=trace.id, answer=answer, outcome="ok", timings=timings)
+        if (
+            event.can_control
+            and not event.overhearing
+            and (asked := picks_up(question))
+            and (
+                asked is PickUp.NAMED
+                or not (
+                    self._active
+                    or self._conversations.current(trace.now, in_session=event.in_session)
+                )
+            )
+        ):
+            async with self._lane:
+                task = None
+                if self._board is not None:
+                    with contextlib.suppress(GrootError):
+                        task = await self._board.unfinished()
+                if task is not None:
+                    await self._set_task(task.id, "queued")
+                    return await self._in_front(
+                        trace, event, task.request, task.id, say, picked=task
+                    )
+                if asked is PickUp.NAMED:
+                    return EventResult(
+                        request_id=trace.id,
+                        answer="There is no unfinished task to go on with.",
+                        outcome="ok",
+                    )
         if event.can_control and self._settings.instant_commands and not self._lane.locked():
             done = await self._instant(trace, question, session=event.in_session, direct=direct)
             if isinstance(done, EventResult):
@@ -400,7 +432,11 @@ class EventHandler:
             )
         ):
             return await self._edit_text(self._local, question, trace)
-        task_id = await self._open_task(question, queued=event.can_control and self._lane.locked())
+        task_id = await self._open_task(
+            question,
+            queued=event.can_control and self._lane.locked(),
+            can_pick_up=event.can_control,
+        )
         if event.can_control:
             async with self._lane:
                 return await self._in_front(trace, event, question, task_id, say)
@@ -413,9 +449,12 @@ class EventHandler:
         question: str,
         task_id: str | None,
         say: Say | None,
+        *,
+        picked: Unfinished | None = None,
     ) -> EventResult:
         """Answers the question, unless its work leaves for the background first: the
-        client is then told so, and the answer follows when there is one."""
+        client is then told so, and the answer follows when there is one. `picked` is
+        what is known of a task that goes on after it was cut off."""
         front = Front(lambda: self._may_leave(event, active))
         # Nobody may have asked Groot at all: known once the model starts on it.
         front.kept = event.overhearing
@@ -440,7 +479,9 @@ class EventHandler:
 
         heard = begin if say is not None else None
         self._active.append(active)
-        work = asyncio.create_task(self._run_task(trace, event, question, active, heard))
+        work = asyncio.create_task(
+            self._run_task(trace, event, question, active, heard, picked=picked)
+        )
         leaving = asyncio.create_task(front.wait_left())
         sending = asyncio.create_task(self._send_off(active, question))
         try:
@@ -632,7 +673,9 @@ class EventHandler:
                 request = without_queue_words(said)
                 answer = f"Next: {truncate(request, TITLE_LIMIT)}"
                 # Queued now, so a run finishing meanwhile still sees it.
-                opening = self._aside(self._open_task(request, queued=True))
+                opening = self._aside(
+                    self._open_task(request, queued=True, can_pick_up=active.can_control)
+                )
                 active.queued.append(_Queued(request, opening))
                 steering.followed = True
                 return EventResult(
@@ -653,6 +696,8 @@ class EventHandler:
         question: str,
         active: _Active,
         say: Say | None,
+        *,
+        picked: Unfinished | None = None,
     ) -> EventResult:
         """The question, then anything the user queued while it ran, in one conversation."""
         self._latest_question = trace.id
@@ -684,7 +729,9 @@ class EventHandler:
         total = AgentRun()
         asked = question
         try:
-            run = await self._ask(trace, event, question, conversation, active, say=say)
+            run = await self._ask(
+                trace, event, question, conversation, active, say=say, picked=picked
+            )
             self._keep_exchange(trace, question, run, tainted=conversation.state.read_untrusted)
             total = _combined(total, run)
             while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
@@ -765,12 +812,22 @@ class EventHandler:
         conversation: Conversation,
         active: _Active,
         *,
+        picked: Unfinished | None = None,
         previous: AgentRun | None = None,
         say: Say | None = None,
     ) -> AgentRun:
         """One request in the run. A queued one was said later: the screen
         captured and the field focused for the first one are not its own."""
         run = AgentRun()
+        if picked is not None:
+            _tell_done_before(conversation, picked)
+            if picked.to_do:
+                run.plan = Plan(picked.id, len(picked.to_do), picked.to_do)
+
+        def record_step(text: str) -> None:
+            self._aside(self._note_step(active.task_id, text))
+
+        run.on_step = record_step
         queued = previous is not None
         can_control = event.can_control and not active.front.left
         try:
@@ -785,7 +842,7 @@ class EventHandler:
                 steering=active.steering,
                 task_id=active.task_id,
                 look_first=can_control
-                and looks_at_screen(question)
+                and (picked is not None or looks_at_screen(question))
                 # Never for talk that may not be for Groot.
                 and (not event.overhearing or addressed(question)),
                 say=say,
@@ -796,7 +853,9 @@ class EventHandler:
             )
         except GrootError:
             # The transcript may be half-written: the conversation is dropped.
-            await self._set_task(active.task_id, "failed")
+            await self._set_task(
+                active.task_id, "interrupted" if can_control and not active.front.left else "failed"
+            )
             self._record(trace, _combined(previous, run) if previous else run, "error")
             raise
         if run.outcome is Outcome.OVERHEARD:
@@ -860,11 +919,23 @@ class EventHandler:
         with contextlib.suppress(GrootError):
             await self._on_timer(TimerEvent(job="learn"))
 
-    async def _open_task(self, question: str, *, queued: bool) -> str | None:
+    async def _open_task(
+        self,
+        question: str,
+        *,
+        queued: bool,
+        can_pick_up: bool = False,
+    ) -> str | None:
+        """`can_pick_up` keeps the whole request until the task is done: for one
+        on the Mac, which can be cut off half way."""
         if self._board is None:
             return None
         try:
-            return await self._board.open(truncate(question, TITLE_LIMIT), queued=queued)
+            return await self._board.open(
+                truncate(question, TITLE_LIMIT),
+                queued=queued,
+                request=question if can_pick_up else None,
+            )
         except GrootError:
             # The board is bookkeeping: a request never fails for it.
             return None
@@ -874,6 +945,12 @@ class EventHandler:
             return
         with contextlib.suppress(GrootError):
             await self._board.set(task_id, status)
+
+    async def _note_step(self, task_id: str | None, text: str) -> None:
+        if self._board is None or task_id is None:
+            return
+        with contextlib.suppress(GrootError):
+            await self._board.step(task_id, text)
 
     def _aside[T](self, work: Coroutine[object, object, T]) -> asyncio.Task[T]:
         """Bookkeeping that must not delay the answer to a steer."""
@@ -1061,6 +1138,23 @@ def _task_status(run: AgentRun) -> str:
         # Parts of its plan are open: it can be carried on with.
         return "interrupted"
     return _TASK_STATUS.get(run.outcome, "failed")
+
+
+def _tell_done_before(conversation: Conversation, task: Unfinished) -> None:
+    """Puts how far a cut-off task got before its request. Its steps and notes
+    may repeat a screen, so the conversation is tainted as reading it would."""
+    before = build_pick_up(
+        stopped=task.stopped,
+        updated=task.updated,
+        corrections=task.corrections,
+        progress=task.progress,
+        steps=task.steps,
+        found=task.found,
+        to_do=task.to_do,
+    )
+    conversation.recap = "\n\n".join(part for part in (conversation.recap, before) if part)
+    if task.steps or task.progress or task.found or task.to_do:
+        conversation.state.read_untrusted = True
 
 
 def _combined(total: AgentRun, run: AgentRun) -> AgentRun:
