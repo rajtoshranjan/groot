@@ -29,3 +29,5 @@ clients/macos/build/
 
 # Local research models and disposable Voice ID trial recordings
 .spike/
+
+brag-output/
