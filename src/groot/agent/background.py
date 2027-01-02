@@ -129,11 +129,12 @@ class Background:
             work.steering.stop()
         return work
 
-    def pass_on(self, work_id: str, words: list[str]) -> Work | None:
-        """`words` are the user's own: the run follows them as it would a correction."""
+    def pass_on(self, work_id: str, words: list[str], *, sure: bool) -> Work | None:
+        """`words` are the user's own: the run follows them as it would a correction. `sure`:
+        they may stand for a yes to what they order."""
         if (work := self._find(work_id)) is not None:
             for said in words:
-                work.steering.correct(said)
+                work.steering.correct(said, sure=sure)
         return work
 
     def notes(self) -> list[str]:

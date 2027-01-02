@@ -156,13 +156,23 @@ class Conversations:
         return self._asked.question == question
 
     def note(
-        self, text: str, now: datetime, *, tainted: bool = False, opens: Iterable[str] = ()
+        self,
+        text: str,
+        now: datetime,
+        *,
+        tainted: bool = False,
+        opens: Iterable[str] = (),
+        done: Iterable[str] = (),
     ) -> None:
         """Something done that the model's transcript doesn't show ("open
         YouTube", done without the model): told to it with the next question.
         `tainted`: it may hold what other people wrote. `opens`: web addresses the
-        user said yes to."""
-        self._hear([self._new(text, now, tainted=tainted, opens=tuple(opens))])
+        user said yes to, `done`: changes they did, which were made."""
+        note = self._new(text, now, tainted=tainted, opens=tuple(opens), done=tuple(done))
+        if self._running is not None:
+            # It may be about to make the same change, for a yes they typed as well.
+            self._running.state.done.update(note.done)
+        self._hear([note])
         self.changed()
 
     def add(self, conversation: Conversation, question: str, answer: str, now: datetime) -> None:
@@ -186,6 +196,7 @@ class Conversations:
                 state = conversation.state
                 state.read_untrusted = state.read_untrusted or note.tainted
                 state.addresses = state.addresses.opening(note.opens)
+                state.done.update(note.done)
         self._running = conversation
 
     def take(self, now: datetime, *, in_session: bool = False) -> Conversation | None:
@@ -339,6 +350,7 @@ class Conversations:
         tainted: bool,
         exchange: bool = False,
         opens: tuple[str, ...] = (),
+        done: tuple[str, ...] = (),
     ) -> Note:
         return Note(
             id=uuid.uuid4().hex,
@@ -347,6 +359,7 @@ class Conversations:
             tainted=tainted,
             exchange=exchange,
             opens=opens,
+            done=done,
             device=self.device,
         )
 

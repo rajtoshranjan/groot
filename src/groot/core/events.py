@@ -110,6 +110,9 @@ class ScheduledTask(BaseModel):
     last: str = ""
     # When it was due, if that is long past.
     late: str = ""
+    # Whether its words may stand for a yes to what they order. Not so when an open
+    # microphone heard them with Voice ID on.
+    sure: bool = False
 
 
 Event: TypeAlias = Annotated[UserMessage | TimerEvent | ScheduledTask, Field(discriminator="type")]

@@ -102,9 +102,9 @@ permission = "read"
 # waits for your yes.
 asked_only = true
 instructs = ["task"]
-tool_permissions = { schedule_task = "private_write", cancel_scheduled = "private_write", begin_task = "private_write", end_task = "private_write", turn_task = "private_write", purge_over = "private_write" }
-# What carries them out, your own clicks, and cleaning up.
-internal_tools = ["all_scheduled", "due_tasks", "begin_task", "end_task", "turn_task", "purge_over"]
+tool_permissions = { schedule_task = "private_write", cancel_scheduled = "private_write", begin_task = "private_write", end_task = "private_write", turn_task = "private_write", vouch_for_task = "private_write", purge_over = "private_write" }
+# What carries them out, your own clicks, whether your words are behind one, and cleaning up.
+internal_tools = ["all_scheduled", "due_tasks", "begin_task", "end_task", "turn_task", "vouch_for_task", "purge_over"]
 
 [servers.todos]
 module = "groot.servers.todos"

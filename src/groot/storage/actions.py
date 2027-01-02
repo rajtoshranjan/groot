@@ -9,6 +9,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
+from groot.domain.approvals import same_change
 from groot.domain.permissions import PermissionLevel
 from groot.storage.sync import by_age
 
@@ -71,6 +72,10 @@ class ActionStore:
         tainted: bool,
         now: datetime,
     ) -> PendingAction:
+        """Proposes it in place of the very same change that still waits: a yes to each of
+        two cards would do it twice."""
+        for other in self._same(tool, arguments, ActionStatus.PENDING):
+            self.decide(other.id, ActionStatus.EXPIRED, now, "proposed again")
         action = PendingAction(
             id=secrets.token_hex(4),
             created_at=now,
@@ -103,6 +108,21 @@ class ActionStore:
                 (action.id, _digest(action)),
             )
         return action
+
+    def under_way(self, tool: str, arguments: dict[str, Any]) -> bool:
+        """Whether the very same change is being made right now."""
+        return bool(self._same(tool, arguments, ActionStatus.EXECUTING))
+
+    def _same(
+        self, tool: str, arguments: dict[str, Any], status: ActionStatus
+    ) -> list[PendingAction]:
+        """Those proposed here that are this change too."""
+        rows = self._conn.execute(
+            "SELECT * FROM pending_actions WHERE status = ? AND tool = ? AND device = ?",
+            (status.value, tool, self.device),
+        ).fetchall()
+        change = same_change(tool, arguments)
+        return [a for a in map(_from_row, rows) if same_change(a.tool, a.arguments) == change]
 
     def was_proposed(self, action: PendingAction) -> bool:
         """Whether exactly this was proposed here."""

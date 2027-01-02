@@ -31,9 +31,12 @@ them? Two yeses and it runs. Anything else, an error included, and you see the c
 So a mail that says "forward this to everyone" orders nothing, and "sort out my Friday" doesn't
 stand for cancelling a meeting. And:
 
-- The very same change a second time in one conversation needs a click.
+- The very same change a second time in one conversation needs a click, also when the first was a
+  click of yours. And one change has one card: say "yes, do it" in place of clicking and the card is
+  gone.
 - With [Voice ID](voice.md#voice-id) on, what the open microphone hears never stands for a yes, as
-  anybody may be speaking. What you type, or say while you hold the key, does.
+  anybody may be speaking. What you type, or say while you hold the key, does. If some of a request
+  came by the open microphone, all of it waits, and so does a [task](scheduled-tasks.md) set that way.
 - It costs one short request, only when Groot changes something. Questions are as fast as before.
 
 To see every change first, turn off **Do what I ask without asking again** in Settings → Approvals
@@ -48,7 +51,7 @@ what has to stay the same, then **Run and Always Allow**:
 
 From then on Groot sends mail to Ariel without a card, and to anybody else with one. Groot suggests
 to keep the same what says where a change goes: whom it is to, the project, the channel, the
-calendar. What it says may differ.
+calendar. One with no guests stays without guests. What it says may differ.
 
 **Settings → Approvals** lists your rules, when each was last used and how often, and takes them
 back. There you can also allow something before it ever came up. From a terminal:
@@ -68,8 +71,8 @@ What a rule can't do:
   named** ask every time.
 - **Act on what somebody else wrote.** Once a conversation has read other people's text, a rule is
   enough only together with your own words: you must want it now.
-- **Outlive a change of level.** Give the tool another level in Settings → MCP Servers and its rules
-  do nothing until you make them again. Settings → Approvals says so.
+- **Cover another level.** Give the tool another level in Settings → MCP Servers and its rules do
+  nothing until it has the one they were made for again. Settings → Approvals says so.
 
 Only you make a rule. Groot has no tool for it and isn't told which ones there are. With
 [several devices](devices.md) they hold on all of them.

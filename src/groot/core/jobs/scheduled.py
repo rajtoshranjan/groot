@@ -31,6 +31,7 @@ BEGIN_TOOL = f"{SCHEDULES}{SEPARATOR}begin_task"
 END_TOOL = f"{SCHEDULES}{SEPARATOR}end_task"
 # Done side by side. The rest wait for a place, a minute at a time.
 AT_ONCE = 2
+_PAUSED = "It didn't work three times in a row, so I've paused it: see Today on the board."
 
 Handle: TypeAlias = Callable[[ScheduledTask], Awaitable[EventResult]]
 
@@ -98,28 +99,29 @@ class ScheduledTasksJob:
             await self._failed(task, exc)
             return
         stopped = result.outcome == Outcome.STOPPED
-        await self._end(task_id, how="stopped" if stopped else "ok")
+        how = "ok" if result.outcome == Outcome.OK else "stopped" if stopped else "failed"
+        # One that ran out of steps would again: it isn't tried once more.
+        ended = await self._end(task, how=how)
         parts = ["" if stopped else result.answer]
         if result.proposals:
             parts.append(waiting_line(len(result.proposals)))
+        if ended["paused"]:
+            parts.append(_PAUSED)
         if said := "\n".join(part for part in parts if part):
             await self._tell(task["title"], "\n".join(filter(None, (said, result.note))))
 
     async def _failed(self, task: dict[str, Any], why: TaskError) -> None:
         log.warning("scheduled task %s failed", task["id"])
-        ended = await self._end(task["id"], how="failed", again=why.again)
+        ended = await self._end(task, how="failed", again=why.again)
         if ended["again"]:
             return
-        more = (
-            " It didn't work three times in a row, so I've paused it: see Today on the board."
-            if ended["paused"]
-            else ""
-        )
+        more = f" {_PAUSED}" if ended["paused"] else ""
         await self._tell(task["title"], f"I couldn't do this: {why}{more}")
 
-    async def _end(self, task_id: str, **how: object) -> dict[str, Any]:
+    async def _end(self, task: dict[str, Any], **how: object) -> dict[str, Any]:
+        begun = {"id": task["id"], "mark": task["mark"]}
         try:
-            return await self._hub.call_internal_json(END_TOOL, {"id": task_id, **how})
+            return await self._hub.call_internal_json(END_TOOL, begun | how)
         except GrootError as exc:
             log.warning("how a scheduled task went could not be kept (%s)", type(exc).__name__)
             return {"again": False, "paused": False}

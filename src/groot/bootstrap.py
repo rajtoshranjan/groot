@@ -47,7 +47,7 @@ from groot.core.presence import Presence
 from groot.core.privacy import Privacy
 from groot.core.reminders import ReminderList
 from groot.core.restarts import Restarts
-from groot.core.schedules import Schedules
+from groot.core.schedules import Schedules, after_scheduling
 from groot.core.signins import SignIns, borrows_chatgpt
 from groot.core.skills import SkillBook, after_learning
 from groot.core.sync import Sync
@@ -378,6 +378,7 @@ async def open_services(
                     skills=skills,
                     approvals=approvals,
                     words_count=settings.act_when_asked,
+                    voice_id=settings.voice_id,
                 )
                 working_out = None
                 if skills is not None and settings.learn_skills:
@@ -421,7 +422,6 @@ async def open_services(
                     skills=working_out,
                 )
                 await handler.tell_cut_off()
-                stack.push_async_callback(handler.close)
                 later = ScheduledTasksJob(
                     hub=hub,
                     handle=handler.handle,
@@ -429,7 +429,6 @@ async def open_services(
                     quiet_hours=settings.quiet_window,
                 )
                 jobs["scheduled_tasks"] = later
-                stack.push_async_callback(later.close)
                 handler.talks = Talks(
                     group.devices,
                     handler.conversations,
@@ -449,12 +448,16 @@ async def open_services(
                     then=after_confirming(agent)
                     | after_learning(agent)
                     | after_opening(hub, handler)
+                    | after_scheduling(hub)
                     | work.after_confirming(),
                     devices=group.devices,
                     approvals=approvals,
                 )
                 agent.carry_out = actions.carry_out
+                # The last one goes first: what makes changes ends before the changes do.
                 stack.push_async_callback(actions.close)
+                stack.push_async_callback(handler.close)
+                stack.push_async_callback(later.close)
                 yield Services(
                     handler=handler,
                     telling=notifier,

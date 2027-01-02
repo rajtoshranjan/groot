@@ -60,6 +60,8 @@ def parse_repeat(repeat: str, between: str | None = None) -> Repeat:
 
 def next_occurrence(repeat: Repeat, first: datetime, after: datetime, tz: ZoneInfo) -> datetime:
     """The first occurrence strictly after `after`."""
+    # Two moments of one zone are compared by their wall clocks, which go back once a year.
+    after = after.astimezone(UTC)
     if after < first:
         return first
     if repeat.kind == "every":

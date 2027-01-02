@@ -445,6 +445,23 @@ async def test_only_so_many_questions_are_kept_for_a_yes(
     assert "go on with what I asked." in rig.provider.user_texts[-1]
 
 
+@pytest.mark.parametrize("sure", [True, False])
+async def test_a_yes_to_a_page_is_no_yes_to_the_rest_of_an_unsure_question(
+    rig: Rig, sure: bool
+) -> None:
+    # Arrange
+    result = await rig.ask("And the site in that mail?", MAIL, opening(LEAK), asks_only=not sure)
+    rig.provider.turns.append(text_turn("It says thanks."))
+
+    # Act
+    await rig.actions.confirm(result.proposals[0].id, now())
+
+    # Assert
+    talk = rig.handler.conversations.take(now())
+    assert talk is not None
+    assert bool(talk.state.orders()[1]) is sure
+
+
 async def test_a_page_that_isnt_there_is_said_on_the_card(rig: Rig) -> None:
     # Arrange
     result = await rig.ask("And that one?", MAIL, opening("https://news.example/gone"))

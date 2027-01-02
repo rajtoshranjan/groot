@@ -21,5 +21,7 @@ class Note(BaseModel):
     exchange: bool = False
     # Web addresses the user said yes to: they may be opened (domain/addresses.py).
     opens: tuple[str, ...] = ()
+    # Changes the user said yes to that were made: the very same again needs another yes.
+    done: tuple[str, ...] = ()
     # The name of the device it happened on. Empty for somebody with one device.
     device: str = Field(default="", max_length=100)

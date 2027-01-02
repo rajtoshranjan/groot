@@ -91,12 +91,11 @@ class RunState:
         self.unsure = {place for place in self.unsure if place < self.now_from}
 
     def orders(self) -> tuple[list[str], list[str]]:
-        """The words that can stand for a yes: what was said before, and now."""
-        sure = [(n, text) for n, text in enumerate(self.said) if n not in self.unsure]
-        return (
-            [text for n, text in sure if n < self.now_from],
-            [text for n, text in sure if n >= self.now_from],
-        )
+        """The words that can stand for a yes: what was said before, and now. None of this
+        request do once it holds some that can't: those may have been "but show me first"."""
+        before = [text for n, text in enumerate(self.said[: self.now_from]) if n not in self.unsure]
+        heard = any(n >= self.now_from for n in self.unsure)
+        return before, [] if heard else self.said[self.now_from :]
 
     def copy(self) -> "RunState":
         """The same, for another conversation to go on from."""

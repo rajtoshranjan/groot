@@ -28,7 +28,8 @@ its time Groot looks things up, judges, writes and acts, then tells you how it w
 Everything a question may, with the same checks. What your words ordered when you scheduled it runs
 ([how Groot knows](approvals.md#how-it-knows-that-you-told-it-to)), and so does what you
 [always allow](approvals.md#what-you-always-allow). Any other change waits for you as a card, for a
-day instead of half an hour, and the message says so.
+day instead of half an hour, and the message says so. With [Voice ID](voice.md#voice-id) on, so does
+every change of a task that the open microphone heard.
 
 Nobody is at the Mac then, so it never clicks or types there. It can't schedule more tasks, only
 cancel itself once there is nothing left to do.
@@ -52,7 +53,7 @@ groot schedules cancel 1a2b3c4d
 | --- | --- |
 | The computer slept through it | Does it once when it wakes, not once for each time missed. More than an hour late, it knows and takes that into account |
 | It failed before it changed anything | Tries again 10 minutes later, three tries in all, then tells you why |
-| It failed after it had changed something | Tells you, and doesn't try again: nothing is done twice |
+| It failed after it had changed something, or ran out of steps | Tells you, and doesn't try again: nothing is done twice |
 | Three times in a row couldn't be done | Pauses it and tells you. **Resume it** starts it again |
 | Groot was closed in the middle | The next start tells you that it was cut off |
 | It is due in your quiet hours | One that repeats within the day waits until they end. One set for a time of its own is done then |

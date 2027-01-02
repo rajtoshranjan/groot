@@ -150,7 +150,7 @@ logic. What the user asked Groot to do later (`servers/schedules/`, `core/jobs/s
 background from the start, where only the words it was scheduled with are the user's. It is the only job
 whose model has tools. It is moved to its next time before it starts, and tried again only if nothing
 was changed: never do one twice. It can't schedule another, and nobody is there to answer it. A change it makes
-unasked waits as a card for a day. Voice (`voice/`) only turns speech into a question and an answer into
+unasked waits as a card for a day, and so does any of a task that only an open microphone heard with Voice ID on (`vouch_for_task`). Voice (`voice/`) only turns speech into a question and an answer into
 speech, on the user's Mac; the question then travels like a typed one. The
 helper's screen capture and fill only move text: what to say and type is
 decided by the service.
@@ -199,7 +199,7 @@ plain functions take turns. Make a tool `async` only when it waits for something
 ### Files With A Question Are Other People's Text
 
 What the user attaches (`domain/attachments.py`, `docs/attachments.md`) is in memory for that conversation and
-nowhere else: never in a file, log, trace or job. Its name alone is remembered. It taints the run like the screen does.
+nowhere else: never in a file, log, trace or job. Its name alone is remembered, with the answer: never as words of the user's. It taints the run like the screen does.
 `core/attachments.py` is the one place that opens a file, and it reads documents through
 `servers/documents.py`, as mail does: never a second reader. One that can't be read never stops the question. The
 apps only make pictures smaller and copy files for as long as it takes to ask; a limit is set in `domain/attachments.py`.

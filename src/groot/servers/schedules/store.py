@@ -3,6 +3,8 @@
 Migrations are append-only, as in storage/database.py.
 """
 
+import hashlib
+import json
 import secrets
 import sqlite3
 from dataclasses import dataclass
@@ -32,6 +34,11 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX tasks_due ON tasks (due_at) WHERE due_at IS NOT NULL;
     """,
+    """
+    -- Which text may stand for a yes to what it orders: the digest of the one the user typed
+    -- or confirmed. Another text, such as one an open microphone heard, doesn't.
+    ALTER TABLE tasks ADD COLUMN vouched TEXT NOT NULL DEFAULT '';
+    """,
 )
 
 
@@ -51,6 +58,23 @@ class Scheduled:
     tries: int = 0
     failures: int = 0
     paused: bool = False
+    vouched: str = ""
+
+    @property
+    def digest(self) -> str:
+        return hashlib.sha256(self.task.encode()).hexdigest()
+
+    @property
+    def sure(self) -> bool:
+        """Whether its words may stand for a yes."""
+        return self.vouched == self.digest
+
+    @property
+    def mark(self) -> str:
+        """Another one once the user has changed what it does or when."""
+        said = (self.title, self.task, self.repeat, self.between)
+        when = [str(moment) for moment in (self.due_at, self.first_at, self.until)]
+        return hashlib.sha256(json.dumps([said, when]).encode()).hexdigest()
 
 
 class ScheduleStore:
@@ -89,14 +113,14 @@ class ScheduleStore:
         with self._conn:
             self._conn.execute(
                 """INSERT INTO tasks (id, title, task, due_at, first_at, repeat, between_hours,
-                       until, created_at, last_at, last, tries, failures, paused)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       until, created_at, last_at, last, tries, failures, paused, vouched)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT (id) DO UPDATE SET title = excluded.title, task = excluded.task,
                        due_at = excluded.due_at, first_at = excluded.first_at,
                        repeat = excluded.repeat, between_hours = excluded.between_hours,
                        until = excluded.until, last_at = excluded.last_at, last = excluded.last,
                        tries = excluded.tries, failures = excluded.failures,
-                       paused = excluded.paused""",
+                       paused = excluded.paused, vouched = excluded.vouched""",
                 (
                     task.id,
                     task.title,
@@ -112,6 +136,7 @@ class ScheduleStore:
                     task.tries,
                     task.failures,
                     task.paused,
+                    task.vouched,
                 ),
             )
 
@@ -147,6 +172,7 @@ class ScheduleStore:
                 tries=row["tries"],
                 failures=row["failures"],
                 paused=bool(row["paused"]),
+                vouched=row["vouched"],
             )
             for row in rows
         ]

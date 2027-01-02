@@ -7,6 +7,8 @@ SCHEDULES = "schedules"
 SCHEDULE_TASK = f"{SCHEDULES}__schedule_task"
 LIST_SCHEDULED = f"{SCHEDULES}__list_scheduled"
 CANCEL_SCHEDULED = f"{SCHEDULES}__cancel_scheduled"
+# Internal: the user's own words, or their yes, are behind what a task orders.
+VOUCH_FOR_TASK = f"{SCHEDULES}__vouch_for_task"
 # What the model answers a scheduled task with when the user wants to hear nothing of it.
 NOTHING_TO_TELL = "[nothing to tell]"
 

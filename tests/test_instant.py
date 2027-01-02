@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ from groot.storage.database import connect
 from groot.storage.request_log import RequestLog
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
-from tests.conftest import FakeHelper, ScriptedProvider, shipped_spec, text_turn
+from tests.conftest import IST, FakeHelper, ScriptedProvider, shipped_spec, text_turn
 
 
 @pytest.mark.parametrize(
@@ -261,6 +262,24 @@ async def test_a_card_answered_with_a_change_goes_to_the_model(settings: Setting
     (asked,) = g.provider.user_texts
     assert "press enter" in asked
     assert "change Friday to Monday first" in asked
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("voice_id", [False, True])
+async def test_what_is_said_to_a_steps_card_orders_nothing_where_only_one_voice_may(
+    settings: Settings, voice_id: bool
+) -> None:
+    # Arrange
+    helper = FakeHelper(said={"key": "change Friday to Monday first"})
+
+    async with groot(settings.model_copy(update={"voice_id": voice_id}), helper) as g:
+        # Act
+        await g.ask("press enter", in_session=True)
+        talk = g.handler.conversations.take(datetime.now(IST))
+
+    # Assert
+    assert talk is not None
+    assert bool(talk.state.orders()[1]) is not voice_id
 
 
 @pytest.mark.anyio

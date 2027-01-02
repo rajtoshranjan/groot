@@ -7,7 +7,7 @@ many there were. What is in them others may have written, so they taint it as th
 import base64
 from typing import Literal, TypeAlias
 
-from pydantic import Base64Bytes, BaseModel, ConfigDict, Field
+from pydantic import Base64Bytes, BaseModel, ConfigDict, Field, field_validator
 
 MAX_FILES = 5
 FILE_BYTES = 20_000_000
@@ -32,6 +32,11 @@ class Attachment(BaseModel):
 
     name: str = Field(min_length=1, max_length=NAME_CHARS)
     data: Base64Bytes = Field(max_length=_ENCODED_CHARS)
+
+    @field_validator("name")
+    @classmethod
+    def _on_one_line(cls, name: str) -> str:
+        return " ".join(name.split()) or "file"
 
     @classmethod
     def of(cls, name: str, data: bytes) -> "Attachment":

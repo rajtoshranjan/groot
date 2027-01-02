@@ -56,11 +56,11 @@ from groot.agent.steering import Steering
 from groot.agent.values import to_text
 from groot.agent.writer import WRITINGS, Job, Written
 from groot.config import Effort
-from groot.domain.approvals import ASKED, Rule
+from groot.domain.approvals import ASKED, Rule, same_change
 from groot.domain.intent import in_own_words
 from groot.domain.made import MAKE_TOOL, RUN_MADE_TOOL, TOOLBOX
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
-from groot.domain.schedules import SCHEDULE_TASK, Alone
+from groot.domain.schedules import SCHEDULE_TASK, VOUCH_FOR_TASK, Alone
 from groot.domain.screen import (
     ALREADY_TOLD,
     CLOSING_LIMIT,
@@ -315,6 +315,7 @@ class AgentLoop:
         skills: Skills | None = None,
         approvals: ApprovalStore | None = None,
         words_count: bool = False,
+        voice_id: bool = False,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question.
@@ -324,7 +325,8 @@ class AgentLoop:
         `code`, when given, has the tools the model calls from code it writes, `made`
         the tools it made to keep, and `skills` how things are done for the user.
         `approvals` has what the user approved for good, and `words_count` says that
-        what their own words order needs no click as well (docs/approvals.md)."""
+        what their own words order needs no click as well (docs/approvals.md). With
+        `voice_id`, what is said to a card on the Mac orders nothing: anybody may hear it."""
         self._provider = provider
         self._hub = hub
         self._actions = actions
@@ -342,6 +344,7 @@ class AgentLoop:
         self.background = Background()
         self._approvals = approvals
         self._words_count = words_count
+        self._voice_id = voice_id
         # What follows from a change of Groot's own data (core/board.py).
         self.follow: Follow | None = None
         # Runs a proposal the user has already said yes to (core/actions.py). Without
@@ -872,7 +875,7 @@ class AgentLoop:
             outcomes.append(done)
             if run.replied:
                 # Said to a card, but no less theirs than a word to the task.
-                steer.correct(run.replied)
+                steer.correct(run.replied, sure=not self._voice_id)
         if skipped is not None and run.controlled and not front.left:
             await self._release(run, state, now, request_id)
         return outcomes
@@ -1052,7 +1055,8 @@ class AgentLoop:
             work, done = self.background.stop(work_id), "Stopped"
         else:
             words = state.said[state.now_from :]
-            work, done = self.background.pass_on(work_id, words), "Passed on to"
+            sure = bool(state.orders()[1])
+            work, done = self.background.pass_on(work_id, words, sure=sure), "Passed on to"
         if work is None:
             return ToolOutcome(call.id, "Nothing by that id goes on any more.", is_error=True)
         return ToolOutcome(call.id, f"{done} “{work.title}”.")
@@ -1462,6 +1466,7 @@ class AgentLoop:
             if halted := run.steer.halted:
                 return ToolOutcome(call.id, _NOT_RUN[halted], is_error=True)
             # Store the exact call, for the user to confirm or reject unless they have already.
+            # It takes the place of the same one from before.
             action = self._actions.propose(
                 request_id=request_id,
                 tool=call.name,
@@ -1470,6 +1475,8 @@ class AgentLoop:
                 tainted=state.read_untrusted,
                 now=now,
             )
+            same = same_change(call.name, call.arguments)
+            run.proposals = [p for p in run.proposals if same_change(p.tool, p.arguments) != same]
             if why and (ran := await self._run_unasked(call, tool, action, why, state, run, now)):
                 return ran
             run.proposals.append(action)
@@ -1540,6 +1547,10 @@ class AgentLoop:
                     return ToolOutcome(call.id, followed.line, is_error=True)
                 more = followed.line
             run.plan = noted(run.plan, call.name, call.arguments, result.content)
+            if call.name == SCHEDULE_TASK and state.orders()[1]:
+                # What it orders then is as good as said now.
+                kept = json.loads(result.content)["scheduled"]
+                await self._hub.call_internal_json(VOUCH_FOR_TASK, {"id": kept["id"]})
             # Ran without asking: kept for `groot history`, by kind and id only.
             self._writes.record(
                 Write(
@@ -1583,7 +1594,8 @@ class AgentLoop:
         if (
             decision not in (Decision.ALLOW, Decision.IF_ORDERED)
             or self.carry_out is None
-            or _as_text(call) in state.done
+            or same_change(call.name, call.arguments) in state.done
+            or self._actions.under_way(call.name, call.arguments)
         ):
             return ""
         if decision is Decision.IF_ORDERED:
@@ -1612,7 +1624,7 @@ class AgentLoop:
         if self.carry_out is None:
             return None
         started = time.monotonic()
-        state.done.add(_as_text(call))
+        state.done.add(same_change(call.name, call.arguments))
         carried = await self.carry_out(action, why, now)
         if carried is None:
             return None
@@ -1761,11 +1773,6 @@ class AgentLoop:
         run.answer = MARKS.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
         run.speak = not (silent or (marked and _keep_quiet(run, question)))
         return run
-
-
-def _as_text(call: ToolCall) -> str:
-    """One text for a call, whatever its id."""
-    return json.dumps([call.name, call.arguments], sort_keys=True)
 
 
 def _may_stay_quiet(run: AgentRun, question: str) -> bool:

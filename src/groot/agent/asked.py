@@ -12,19 +12,18 @@ loop goes ahead on a yes and shows it to the user first on anything else.
 """
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from groot.agent.prompt import ASKED_INSTRUCTIONS, ORDERED_INSTRUCTIONS, time_context
 from groot.domain.permissions import RunState
-from groot.domain.text import truncate
 from groot.llm.base import BaseLLMProvider, ToolCall, ToolSpec, Usage
 
-# How far back the user's own words go, and how much of each.
+# How far back the user's own words go. Each goes whole: what was left out could be "but show
+# me first".
 EARLIER = 10
-WORDS_LIMIT = 1000
 
 
 def _answers(*names: str) -> dict[str, Any]:
@@ -61,8 +60,8 @@ async def asked_for(
         system=ASKED_INSTRUCTIONS,
         prompt=json.dumps(
             {
-                "said_earlier": _words(state.said[: state.now_from][-EARLIER:]),
-                "said_now": _words(state.said[state.now_from :]),
+                "said_earlier": state.said[: state.now_from][-EARLIER:],
+                "said_now": state.said[state.now_from :],
                 "known": state.profile,
                 "change": {
                     "tool": tool.name,
@@ -109,8 +108,8 @@ async def ordered(
         prompt=json.dumps(
             {
                 "now": time_context(now),
-                "said_earlier": _words(earlier[-EARLIER:]),
-                "said_now": _words(latest),
+                "said_earlier": earlier[-EARLIER:],
+                "said_now": latest,
                 "known": state.profile,
                 "about_to": what,
             },
@@ -123,7 +122,3 @@ async def ordered(
         expected=result.data.get("expected") is True,
         usage=result.usage,
     )
-
-
-def _words(said: Sequence[str]) -> list[str]:
-    return [truncate(text, WORDS_LIMIT) for text in said]

@@ -37,7 +37,7 @@ app on your Mac or phone. From a terminal and from Discord a picture goes as it 
 ## What happens to them
 
 They are in the service's memory for that conversation, so you can ask more about them, and then
-gone. They are in no file, log or timeline of Groot's. What stays are their names, with your question,
+gone. They are in no file, log or timeline of Groot's. What stays are their names, with Groot's answer,
 in the journal. The apps make copies for themselves, in a folder only you can read, until the question is answered.
 
 They do reach the model you chose, as any question does.

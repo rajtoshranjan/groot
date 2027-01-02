@@ -5,15 +5,29 @@ These are the user's own clicks. Pausing one and doing it now are internal tools
 model can't.
 """
 
+import json
+from datetime import datetime
 from typing import Any
 
+from groot.core.actions import Follow
 from groot.core.jobs.scheduled import ScheduledTasksJob
-from groot.domain.schedules import CANCEL_SCHEDULED, SCHEDULES
+from groot.domain.schedules import CANCEL_SCHEDULED, SCHEDULE_TASK, SCHEDULES, VOUCH_FOR_TASK
 from groot.errors import ToolError
+from groot.storage.actions import PendingAction
 from groot.tools.hub import SEPARATOR, ToolHub
 
 ALL_TOOL = f"{SCHEDULES}{SEPARATOR}all_scheduled"
 TURN_TOOL = f"{SCHEDULES}{SEPARATOR}turn_task"
+
+
+def after_scheduling(hub: ToolHub) -> dict[str, Follow]:
+    """What follows the user's yes to a task on a card: they have seen what it orders."""
+
+    async def vouch(action: PendingAction, said: str, now: datetime) -> str:
+        await hub.call_internal_json(VOUCH_FOR_TASK, {"id": json.loads(said)["scheduled"]["id"]})
+        return said
+
+    return {SCHEDULE_TASK: vouch}
 
 
 class Schedules:

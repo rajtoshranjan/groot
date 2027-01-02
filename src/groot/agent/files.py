@@ -1,6 +1,7 @@
 """What the user sent with a question, as the model is given it: what is written in a file as
 text, and pictures as pictures (core/attachments.py reads them)."""
 
+import html
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,8 +41,6 @@ def block(files: Sequence[Attached]) -> str:
         return ""
     parts, number = [], 0
     for file in files:
-        # A name can't end its line, nor a text its block.
-        name = " ".join(file.name.replace('"', "'").split())
         if file.picture is not None:
             number += 1
             within = f"Picture {number} of those with this message."
@@ -54,10 +53,16 @@ def block(files: Sequence[Attached]) -> str:
                 f"\n[Only its first {TEXT_CHARS:,} characters or less are here. If the rest "
                 "matters, say so: the user can add the file to a workspace.]"
             )
-        parts.append(f'<file name="{name}">\n{within}\n</file>')
+        # Neither a name nor a text can end the block it is in.
+        parts.append(f'<file name="{html.escape(file.name)}">\n{within}\n</file>')
     return "\n\n<files>\n" + "\n".join(parts) + "\n</files>"
 
 
 def sent_with(question: str, files: Sequence[str]) -> str:
-    """A question as it is remembered: “what does it say? (with report.pdf)”."""
+    """A question as its conversation remembers it: “what does it say? (with report.pdf)”."""
     return f"{question} (with {', '.join(files)})" if files else question
+
+
+def looked_at(files: Sequence[str], answer: str) -> str:
+    """An answer as the journal keeps it: “(About report.pdf.) Up 4%.”"""
+    return f"(About {', '.join(files)}.) {answer}" if files else answer

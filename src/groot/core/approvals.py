@@ -2,8 +2,8 @@
 “Always allow”, and `groot approvals` (docs/approvals.md).
 
 These are the user's own clicks: the model has no tool for them and isn't told of them. A
-rule names a tool and what must stay the same of what it is given, and ends by itself when
-the tool's level changes.
+rule names a tool and what must stay the same of what it is given, and does nothing while
+the tool has another level.
 """
 
 import json
@@ -142,7 +142,8 @@ class Approvals:
             raise ApprovalError(f"there is no rule {rule_id!r}")
 
     def _limits(self, tool: RegisteredTool, arguments: Mapping[str, object]) -> list[Limit]:
-        return limits(arguments, tool.server.keeps(tool.tool_name))
+        known = tool.spec.input_schema.get("properties", {})
+        return limits(arguments, tool.server.keeps(tool.tool_name), known)
 
     def _proposed(self, action_id: str) -> tuple[RegisteredTool, dict[str, Any]]:
         action = self._actions.get(action_id)

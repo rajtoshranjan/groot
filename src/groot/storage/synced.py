@@ -184,6 +184,7 @@ TABLES: dict[str, tuple[Table, ...]] = {
                 "tries",
                 "failures",
                 "paused",
+                "vouched",
             ),
             cells=True,
             keep=("task",),

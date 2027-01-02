@@ -407,7 +407,7 @@ Never edit one that has shipped.
 | Permission levels enforced before every call | `domain/permissions.py`, `agent/loop.py` |
 | Writes become proposals; confirmed actions run exactly as stored | `storage/actions.py`, `core/actions.py` |
 | A change runs without a click only if it can be undone and the user's own words ordered it, or a rule of theirs covers it; after other people's text a rule needs their words too | `domain/permissions.py` (`decide`), `agent/asked.py` (`ordered`), `agent/loop.py` |
-| Only the user makes such a rule; one for email names who it goes to, and a changed level ends it | `core/approvals.py`, `always_same` in the registry, `domain/approvals.py` (`Rule.covers`) |
+| Only the user makes such a rule; one for email names who it goes to, and it does nothing while the tool has another level | `core/approvals.py`, `always_same` in the registry, `domain/approvals.py` (`Rule.covers`) |
 | Words an open microphone heard never stand for a yes with Voice ID on | `RunState.unsure`, `clients/macos/Sources/Consent.swift` |
 | A scheduled task is taken before it runs, so none is done twice, and never touches the Mac | `servers/schedules/server.py` (`begin_task`), `core/handler.py` (`_on_schedule`) |
 | Files sent with a question are in memory only, and taint the conversation | `core/attachments.py`, `agent/files.py`, `agent/loop.py` |

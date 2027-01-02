@@ -176,8 +176,9 @@ class ActionExecutor:
         return CarriedOut(result.output, failed=result.status is not ActionStatus.EXECUTED)
 
     async def close(self) -> None:
-        """Lets what has begun come to its end."""
-        await asyncio.gather(*self._carrying, return_exceptions=True)
+        """Lets what has begun come to its end, and what begins meanwhile."""
+        while self._carrying:
+            await asyncio.gather(*self._carrying, return_exceptions=True)
 
     async def reject(self, action_id: str, now: datetime) -> ActionResult:
         action = self._pending_action(action_id, now)

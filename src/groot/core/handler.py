@@ -28,7 +28,7 @@ from typing import Any, TypeVar
 
 from groot.agent import instant
 from groot.agent.background import Front, Work
-from groot.agent.files import sent_with
+from groot.agent.files import looked_at, sent_with
 from groot.agent.loop import SCREENSHOT, AgentLoop, AgentRun, Conversation, Outcome
 from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.agent.routing import Scope, covers, scope_for
@@ -57,6 +57,7 @@ from groot.core.presence import CARD, Presence
 from groot.core.recap import recap_for
 from groot.core.talks import Talks
 from groot.core.tasks import TaskBoard
+from groot.domain.approvals import same_change
 from groot.domain.intent import (
     Intent,
     addressed,
@@ -241,7 +242,7 @@ class EventHandler:
         self._lane = asyncio.Lock()
         self._pending: set[asyncio.Future[Any]] = set()
         # By the id of a card with a web address: the question it was for.
-        self._opening: dict[str, str] = {}
+        self._opening: dict[str, tuple[str, bool]] = {}
         # When Groot last showed an emoji for talk that wasn't meant for it.
         self._reacted: datetime | None = None
 
@@ -346,27 +347,32 @@ class EventHandler:
         if shown := made and result.status is not ActionStatus.REJECTED:
             gave = html.escape(redact_text(result.output, FIRST_RUN_CHARS))
             said = f"{said} They were shown: “{gave}”"
-        self.conversations.note(said, now, tainted=shown)
+        made_it = result.status is not ActionStatus.REJECTED
+        done = [same_change(result.action.tool, result.action.arguments)] if made_it else []
+        self.conversations.note(said, now, tainted=shown, done=done)
 
     async def go_on(self, action_id: str, note: str, *, opens: Sequence[str], now: datetime) -> str:
         """The user said yes to the web addresses on a card: Groot may open them now, and
         goes on with the question they were for. Returns the answer, which the card shows."""
         self.conversations.note(note, now, tainted=True, opens=opens)
         # Said again: that conversation may be over, or about something else by now.
-        question = self._opening.pop(action_id, "")
+        question, sure = self._opening.pop(action_id, ("", False))
         text = f"{_GO_ON}: “{question}”" if question else f"{_GO_ON}."
         try:
-            result = await self.handle(UserMessage(text=text, client=CARD))
+            # Their yes was to the address. What else the question orders is as sure as it was.
+            result = await self.handle(UserMessage(text=text, client=CARD, asks_only=not sure))
         except GrootError as exc:
             return f"It opens, but I couldn't go on: {exc}"
         if question:
-            self._opens_for(question, [proposal.id for proposal in result.proposals])
+            self._opens_for(question, [proposal.id for proposal in result.proposals], sure=sure)
         more = waiting_line(len(result.proposals)) if result.proposals else ""
         return "\n".join(part for part in (result.answer, more, result.note) if part)
 
-    def _opens_for(self, question: str, cards: Iterable[str]) -> None:
+    def _opens_for(self, question: str, cards: Iterable[str], *, sure: bool) -> None:
+        """`sure`: the question may stand for a yes to what it orders, if it is kept whole."""
+        kept = truncate(question, OPENING_CHARS)
         for card in cards:
-            self._opening[card] = truncate(question, OPENING_CHARS)
+            self._opening[card] = (kept, sure and kept == question)
         for card in list(self._opening)[:-MAX_OPENING]:
             del self._opening[card]
 
@@ -491,6 +497,9 @@ class EventHandler:
             done = await self._instant(trace, question, session=event.in_session, direct=direct)
             if isinstance(done, EventResult):
                 return done
+            if done != question and self._settings.voice_id:
+                # What was said to a card came in by the open microphone.
+                event = event.model_copy(update={"asks_only": True})
             question = done
         self._last_instant = None
         if (
@@ -797,8 +806,13 @@ class EventHandler:
         try:
             sure = not event.asks_only
             run = await self._ask(trace, event, question, conversation, active, sure=sure, say=say)
-            remembered = sent_with(question, [file.name for file in event.attachments])
-            self._keep_exchange(trace, remembered, run, tainted=conversation.state.read_untrusted)
+            self._keep_exchange(
+                trace,
+                question,
+                run,
+                tainted=conversation.state.read_untrusted,
+                files=[file.name for file in event.attachments],
+            )
             self._show_to_learn(question, run, conversation)
             total = _combined(total, run)
             while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
@@ -986,7 +1000,8 @@ class EventHandler:
             remembered = sent_with(question, [file.name for file in files])
             self.conversations.add(conversation, remembered, run.answer, trace.now)
             opening = (a.id for a in run.proposals if a.permission is PermissionLevel.READ)
-            self._opens_for(question, opening)
+            # Not once they changed it: what they added isn't kept with it.
+            self._opens_for(question, opening, sure=sure and not run.corrected)
             await self._set_task(active.task_id, _task_status(run))
         return run
 
@@ -1017,10 +1032,18 @@ class EventHandler:
         )
 
     def _keep_exchange(
-        self, trace: _Trace, question: str, run: AgentRun, *, tainted: bool, teaches: bool = True
+        self,
+        trace: _Trace,
+        question: str,
+        run: AgentRun,
+        *,
+        tainted: bool,
+        teaches: bool = True,
+        files: Sequence[str] = (),
     ) -> None:
         """Puts a finished exchange in the journal, once its answer is on its way. `teaches`:
-        whether they are words the user has just said."""
+        whether they are words the user has just said. The names of the `files` that came with
+        it go with the answer: others may have chosen them, and the question is the user's."""
         journal = self._journal
         unfinished = run.outcome is Outcome.STOPPED and not run.tools_called
         if journal is None or unfinished or run.outcome is Outcome.OVERHEARD:
@@ -1031,7 +1054,7 @@ class EventHandler:
                 journal.add(
                     trace.now,
                     question,
-                    run.answer,
+                    looked_at(files, run.answer),
                     tainted=tainted,
                     remember=run.to_learn,
                     teaches=teaches,
@@ -1173,6 +1196,7 @@ class EventHandler:
                 progress=run,
                 front=front,
                 alone=Alone(event.id, event.title, event.last, event.late),
+                sure=event.sure,
             )
             why = ""
         except Exception as exc:

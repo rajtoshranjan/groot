@@ -81,6 +81,21 @@ def test_daily_keeps_wall_clock_across_dst() -> None:
     assert (nxt.date(), nxt.hour, nxt.minute) == (date(2027, 3, 28), 9, 0)
 
 
+def test_an_hour_that_comes_twice_is_used_once() -> None:
+    # Arrange
+    new_york = ZoneInfo("America/New_York")
+    first = datetime(2026, 10, 30, 1, 30, tzinfo=new_york)
+    # The clocks went back at 02:00 on 1 November: it is ten past one for the second time.
+    after = datetime(2026, 11, 1, 1, 10, tzinfo=new_york, fold=1)
+    repeat = parse_repeat("daily")
+
+    # Act
+    nxt = next_occurrence(repeat, first, after, new_york)
+
+    # Assert
+    assert nxt == datetime(2026, 11, 2, 1, 30, tzinfo=new_york)
+
+
 def test_interval_skips_missed() -> None:
     # Arrange
     first = datetime(2026, 12, 9, 10, 0, tzinfo=IST)

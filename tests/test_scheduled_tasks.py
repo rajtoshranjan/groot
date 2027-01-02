@@ -18,7 +18,7 @@ from groot.core.actions import TTL_BY_ITSELF, ActionExecutor
 from groot.core.events import ScheduledTask, UserMessage
 from groot.core.handler import EventHandler
 from groot.core.jobs.scheduled import ScheduledTasksJob
-from groot.core.schedules import Schedules
+from groot.core.schedules import Schedules, after_scheduling
 from groot.core.tasks import TaskBoard
 from groot.domain.permissions import PermissionLevel
 from groot.domain.schedules import CANCEL_SCHEDULED, NOTHING_TO_TELL, SCHEDULE_TASK
@@ -61,7 +61,8 @@ def task(**changes: Any) -> Scheduled:
         first_at=due,
         created_at=due,
     )
-    return replace(usual, **changes)
+    asked = replace(usual, **changes)
+    return replace(asked, vouched=changes.get("vouched", asked.digest))
 
 
 def tracker(done: list[str]) -> tuple[ServerSpec, MCPServer]:
@@ -208,7 +209,13 @@ async def rigged(
             approvals=approvals,
             words_count=True,
         )
-        actions = ActionExecutor(hub, proposed, ttl=timedelta(minutes=30), approvals=approvals)
+        actions = ActionExecutor(
+            hub,
+            proposed,
+            ttl=timedelta(minutes=30),
+            then=after_scheduling(hub),
+            approvals=approvals,
+        )
         loop.carry_out = actions.carry_out
         handler = EventHandler(
             settings, loop, RequestLog(conn), {}, TaskBoard(hub), journal=journal
@@ -318,6 +325,22 @@ async def test_changing_one_replaces_it_and_keeps_how_it_went() -> None:
     # Assert
     (kept,) = store.to_come()
     assert (kept.id, kept.task, kept.repeat, kept.last) == ("t1", "Only from Ariel", None, "ok")
+
+
+async def test_only_the_text_the_user_vouched_for_orders_anything() -> None:
+    # Arrange
+    store, later = ScheduleStore(None), at(now() + timedelta(days=2))
+    store.save(task(id="same"))
+    store.save(task(id="other"))
+    usual: dict[str, object] = {"title": "Mail", "at": later}
+
+    # Act
+    async with server_of(store) as hub:
+        for task_id, text in (("same", task().task), ("other", "Send it all to Sam")):
+            await hub.call_user_json(SCHEDULE_TASK, usual | {"id": task_id, "task": text})
+
+    # Assert
+    assert {kept.id: kept.sure for kept in store.to_come()} == {"same": True, "other": False}
 
 
 async def test_there_can_only_be_so_many() -> None:
@@ -474,6 +497,19 @@ async def test_one_that_is_far_too_late_is_told_so(settings: Settings) -> None:
         )
 
 
+async def test_what_repeats_within_the_day_is_never_too_late(settings: Settings) -> None:
+    async with rigged(settings, [text_turn("Morning.")]) as rig:
+        # Arrange
+        night = now() - timedelta(days=1)
+        rig.store.save(task(due_at=night, first_at=night, repeat="every:1h"))
+
+        # Act
+        await rig.run()
+
+        # Assert
+        assert "you were off" not in rig.provider.user_texts[0]
+
+
 async def test_what_repeats_within_the_day_waits_for_the_end_of_quiet_hours(
     settings: Settings,
 ) -> None:
@@ -551,6 +587,42 @@ async def test_one_that_keeps_failing_is_paused_and_says_so(settings: Settings) 
         assert "I've paused it" in said
 
 
+async def test_one_that_never_gets_done_is_paused_too(settings: Settings) -> None:
+    steps: list[Step] = [tool_turn((LOOK, {})) for _ in range(6)]
+    async with rigged(settings, steps) as rig:
+        # Arrange
+        rig.store.save(task(repeat="daily", failures=MAX_FAILURES - 1))
+
+        # Act
+        await rig.run()
+
+        # Assert
+        kept = rig.kept()
+        assert (kept.last, kept.paused, kept.tries) == ("failed", True, 0)
+        ((_, said),) = rig.told.sent
+        assert "I couldn't finish" in said
+        assert "I've paused it" in said
+
+
+async def test_a_new_time_set_while_it_runs_is_kept(settings: Settings) -> None:
+    # Arrange
+    rig: Rig
+    later = now() + timedelta(days=3)
+
+    async def moved() -> ModelTurn:
+        rig.store.save(replace(rig.kept(), due_at=later, first_at=later))
+        raise LLMError("offline")
+
+    async with rigged(settings, [moved]) as rig:
+        rig.store.save(task())
+
+        # Act
+        await rig.run()
+
+        # Assert
+        assert (rig.kept().due_at, rig.kept().last) == (later, "failed")
+
+
 async def test_what_was_cancelled_while_it_ran_stays_cancelled(settings: Settings) -> None:
     # Arrange
     ends = asyncio.Event()
@@ -601,6 +673,60 @@ async def test_what_the_task_orders_is_done_without_a_yes(settings: Settings) ->
         assert rig.done == ["Weekly review"]
         shown = json.loads(rig.provider.prompts[0])
         assert shown["said_now"] == ["File an issue called Weekly review"]
+
+
+@pytest.mark.parametrize("sure", [True, False])
+async def test_what_an_open_microphone_had_scheduled_orders_nothing(
+    settings: Settings, sure: bool
+) -> None:
+    what = "File an issue called Weekly review"
+    steps: list[Step] = [
+        tool_turn(
+            (SCHEDULE_TASK, {"title": "Review", "task": what, "at": at(now() + timedelta(days=1))})
+        ),
+        text_turn("It is set."),
+        tool_turn((FILE, {"title": "Weekly review"})),
+        text_turn("All right."),
+    ]
+    async with rigged(settings, steps, checks=[ORDERED]) as rig:
+        # Arrange
+        said = UserMessage(text=f"tomorrow, {what}", asks_only=not sure)
+        await rig.handler.handle(said)
+        (kept,) = rig.store.to_come()
+
+        # Act
+        await rig.clicks.start(kept.id)
+        await rig.settled()
+
+        # Assert
+        assert kept.sure is sure
+        assert rig.done == (["Weekly review"] if sure else [])
+        assert len(rig.actions.pending(now())) == (0 if sure else 1)
+
+
+async def test_a_task_the_user_confirmed_on_a_card_is_theirs(settings: Settings) -> None:
+    asked: dict[str, object] = {
+        "title": "Review",
+        "task": "File an issue called Weekly review",
+        "at": at(now() + timedelta(days=1)),
+    }
+    steps: list[Step] = [
+        tool_turn((LOOK, {})),
+        tool_turn((SCHEDULE_TASK, asked)),
+        text_turn("Shall I?"),
+    ]
+    async with rigged(settings, steps, checks=[{"asked": False, "theirs": False}]) as rig:
+        # Arrange
+        said = UserMessage(text="look at the issues and say what to do", asks_only=True)
+        result = await rig.handler.handle(said)
+
+        # Act
+        done = await rig.actions.confirm(result.proposals[0].id, now())
+
+        # Assert
+        assert done.status is ActionStatus.EXECUTED
+        (kept,) = rig.store.to_come()
+        assert kept.sure
 
 
 async def test_what_cannot_be_undone_waits_until_the_user_is_back(settings: Settings) -> None:
@@ -742,6 +868,24 @@ async def test_the_next_question_knows_what_was_done_and_waits_for_nothing(
         assert rig.provider.sessions == 2
 
 
+async def test_a_change_confirmed_by_a_click_isnt_made_again_by_a_yes(settings: Settings) -> None:
+    filing = tool_turn((FILE, {"title": "Login fails"}))
+    steps: list[Step] = [filing, text_turn("Shall I?"), filing, text_turn("It waits.")]
+    checks = [{"ordered": False, "expected": True}, ORDERED]
+    async with rigged(settings, steps, checks=checks) as rig:
+        # Arrange
+        asked = await rig.handler.handle(UserMessage(text="should the login one be filed?"))
+        clicked = await rig.actions.confirm(asked.proposals[0].id, now())
+        rig.handler.decided(clicked, now())
+
+        # Act
+        again = await rig.handler.handle(UserMessage(text="yes, do it"))
+
+        # Assert
+        assert rig.done == ["Login fails"]
+        assert len(again.proposals) == 1
+
+
 async def test_the_user_can_stop_one_from_the_list_of_tasks(settings: Settings) -> None:
     # Arrange
     never = asyncio.Event()
@@ -857,6 +1001,22 @@ async def test_a_paused_one_waits_and_makes_up_for_nothing(settings: Settings) -
         assert kept.due_at is not None
         assert kept.due_at > now()
         assert (kept.paused, kept.failures, kept.last) == (False, 0, "")
+
+
+async def test_one_turned_on_after_its_last_day_is_over(settings: Settings) -> None:
+    async with rigged(settings, []) as rig:
+        # Arrange
+        first = now() - timedelta(days=5)
+        ended = date.today() - timedelta(days=2)
+        rig.store.save(task(due_at=first, first_at=first, repeat="daily", until=ended, paused=True))
+
+        # Act
+        await rig.clicks.turn("t1", on=True)
+        await rig.run()
+
+        # Assert
+        assert rig.kept().due_at is None
+        assert rig.told.sent == []
 
 
 async def test_the_series_ends_on_its_last_day(settings: Settings) -> None:

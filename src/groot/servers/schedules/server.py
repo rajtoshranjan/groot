@@ -134,6 +134,7 @@ def build_server(
             until=last,
             last_at=before.last_at if before else None,
             last=before.last if before else "",
+            vouched=before.vouched if before else "",
         )
         store.save(saved)
         return {"scheduled": shown(saved)}
@@ -191,23 +192,29 @@ def build_server(
         early = task.due_at is not None and task.due_at > moment
         if not (early and task.repeat):
             store.save(replace(task, due_at=following(task, moment)))
-        late = task.due_at is not None and moment - task.due_at > LATE
+        # One that comes again within the day is no use late, and may have waited for the
+        # end of quiet hours.
+        once = not (task.repeat or "").startswith("every:")
+        late = once and task.due_at is not None and moment - task.due_at > LATE
         return {
             "id": task.id,
             "title": task.title,
             "task": task.task,
             "last": words(task.last_at),
             "late": words(task.due_at) if late else "",
+            "sure": task.sure,
+            "mark": kept(id).mark,
         }
 
     @server.tool()
-    def end_task(id: str, how: Ended, again: bool = False) -> dict[str, Any]:
-        """Internal: how it went. `again`: nothing of it was done, so it can be tried again."""
+    def end_task(id: str, how: Ended, mark: str, again: bool = False) -> dict[str, Any]:
+        """Internal: how it went. `again`: nothing of it was done, so it can be tried again,
+        unless the user has changed it since it began, by the `mark` it had then."""
         task, moment = store.get(id), now()
         if task is None:
             return {"again": False, "paused": False}  # cancelled while it ran
         ended = replace(task, last_at=moment, last=how, tries=0, failures=0)
-        if how != "failed":
+        if how != "failed" or task.mark != mark:
             store.save(ended)
             return {"again": False, "paused": False}
         soon = moment + TRY_AGAIN
@@ -225,11 +232,19 @@ def build_server(
         task = kept(id)
         if task.due_at is None:
             raise ToolError("it is over: schedule it again")
-        due = task.due_at
-        if on and due < now():
-            # What it missed while it was paused is not made up for.
-            due = following(task, now()) or now()
+        due: datetime | None = task.due_at
+        if on and task.due_at < now():
+            # What it missed while it was paused is not made up for: with no time left in its
+            # series it is over.
+            due = following(task, now()) if task.repeat else now()
         store.save(replace(task, paused=not on, due_at=due, failures=0, tries=0))
+        return {"id": id}
+
+    @server.tool()
+    def vouch_for_task(id: str) -> dict[str, Any]:
+        """Internal: the user typed or confirmed what it says, as it says it now."""
+        task = kept(id)
+        store.save(replace(task, vouched=task.digest))
         return {"id": id}
 
     @server.tool()

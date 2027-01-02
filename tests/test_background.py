@@ -430,6 +430,35 @@ async def test_work_is_stopped_from_the_list_of_tasks(settings: Settings, known:
     assert stopped is known
 
 
+@pytest.mark.parametrize("sure", [True, False])
+async def test_words_passed_on_are_as_sure_as_they_were_said(
+    settings: Settings, sure: bool
+) -> None:
+    # Arrange
+    rig: Rig
+    heard: list[bool] = []
+
+    async def passing() -> ModelTurn:
+        (task, *_) = rig.store.recent(finished=0)
+        return tool_turn((BACKGROUND_WORK, {"id": task.id, "do": "pass_on"}))
+
+    async def passed() -> ModelTurn:
+        work = rig.handler._background.only
+        assert work is not None
+        heard.append(work.steering.sure)
+        return text_turn("Told it.")
+
+    steps: list[Step] = [after(asyncio.Event(), text_turn("Never.")), passing, passed]
+    async with rigged(settings, [*steps, text_turn("In euros it is 101.")]) as rig:
+        await rig.ask("Work out the long thing")
+
+        # Act
+        await rig.ask("Make that one in euros", asks_only=not sure)
+
+    # Assert
+    assert heard == [sure]
+
+
 async def test_the_model_passes_on_the_users_words_and_never_its_own(settings: Settings) -> None:
     # Arrange
     rig: Rig

@@ -13,7 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from groot.agent.loop import AgentLoop, AgentRun, Outcome
 from groot.agent.steering import Steering
 from groot.config import Settings
-from groot.core.actions import ActionExecutor
+from groot.core.actions import ActionError, ActionExecutor
 from groot.core.approvals import ApprovalError, Approvals
 from groot.core.history import History
 from groot.domain.approvals import limits
@@ -106,6 +106,7 @@ class Rig:
         *turns: ModelTurn,
         checks: Sequence[dict[str, Any] | LLMError] = (),
         words_count: bool = True,
+        voice_id: bool = False,
     ) -> AgentLoop:
         self.provider = ScriptedProvider(
             self.settings, [*turns, text_turn("Done.")], structured=checks
@@ -118,6 +119,7 @@ class Rig:
             max_rounds=6,
             approvals=self.store,
             words_count=words_count,
+            voice_id=voice_id,
         )
         loop.carry_out = self.executor.carry_out
         return loop
@@ -262,6 +264,121 @@ async def test_the_very_same_change_again_waits_for_a_yes(settings: Settings) ->
         assert [action.arguments for action in run.proposals] == [ISSUE]
 
 
+@pytest.mark.parametrize(
+    "again",
+    [
+        pytest.param(ISSUE | {"reviewers": None}, id="null"),
+        pytest.param(ISSUE | {"reviewers": []}, id="empty"),
+        pytest.param(ISSUE | {"title": " Login fails "}, id="spaces"),
+    ],
+)
+async def test_the_same_change_said_another_way_is_still_the_same(
+    settings: Settings, again: dict[str, object]
+) -> None:
+    async with rigged(settings) as rig:
+        # Act
+        run = await rig.ask(
+            "file a bug in ENG",
+            tool_turn((CREATE, ISSUE)),
+            tool_turn((CREATE, again)),
+            checks=[ORDERED, ORDERED],
+        )
+
+        # Assert
+        assert rig.done == ["ENG: Login fails"]
+        assert len(run.proposals) == 1
+
+
+async def test_a_yes_in_words_takes_the_place_of_the_card(settings: Settings) -> None:
+    async with rigged(settings) as rig:
+        # Arrange
+        loop = rig.loop(
+            tool_turn((CREATE, ISSUE)),
+            text_turn("Shall I?"),
+            tool_turn((CREATE, ISSUE)),
+            checks=[{"ordered": False, "expected": True}, ORDERED],
+        )
+        talk = loop.start("")
+        first = await loop.run("should it be filed?", talk, now=NOW, request_id="r1")
+
+        # Act
+        second = await loop.run("yes, do it", talk, now=NOW, request_id="r2")
+
+        # Assert
+        assert len(first.proposals) == 1
+        assert second.proposals == []
+        assert rig.done == ["ENG: Login fails"]
+        assert rig.executor.pending(NOW) == []
+        with pytest.raises(ActionError):
+            await rig.executor.confirm(first.proposals[0].id, NOW)
+
+
+async def test_the_same_change_never_waits_on_two_cards(settings: Settings) -> None:
+    async with rigged(settings) as rig:
+        # Act
+        run = await rig.ask(
+            "go", tool_turn((CREATE, ISSUE)), tool_turn((CREATE, ISSUE)), words_count=False
+        )
+
+        # Assert
+        assert [action.id for action in rig.executor.pending(NOW)] == [
+            action.id for action in run.proposals
+        ]
+        assert len(run.proposals) == 1
+
+
+async def test_one_that_is_being_made_right_now_isnt_made_twice(settings: Settings) -> None:
+    async with rigged(settings) as rig:
+        # Arrange
+        slow: dict[str, object] = {"title": "Slow"}
+        run = await rig.ask("go", tool_turn(("tracker__slow_issue", slow)), words_count=False)
+        click = asyncio.create_task(rig.executor.confirm(run.proposals[0].id, NOW))
+        await asyncio.sleep(0.05)
+
+        # Act
+        again = await rig.ask(
+            "yes, do it", tool_turn(("tracker__slow_issue", slow)), checks=[ORDERED]
+        )
+        await click
+
+        # Assert
+        assert rig.done == ["Slow"]
+        assert len(again.proposals) == 1
+
+
+async def test_the_check_sees_a_long_request_to_its_end(settings: Settings) -> None:
+    async with rigged(settings) as rig:
+        # Arrange
+        said = f"file a bug in ENG. {'It fails often. ' * 200}But show me first."
+
+        # Act
+        await rig.ask(said, tool_turn((CREATE, ISSUE)), checks=[ORDERED])
+
+        # Assert
+        (prompt,) = rig.provider.prompts
+        assert json.loads(prompt)["said_now"] == [said]
+
+
+async def test_words_that_may_be_somebody_elses_make_the_whole_request_wait(
+    settings: Settings,
+) -> None:
+    async with rigged(settings) as rig:
+        # Arrange
+        loop = rig.loop(tool_turn((CREATE, ISSUE)), checks=[ORDERED])
+        steering = Steering()
+        steering.correct("the login one", sure=False)
+
+        # Act
+        run = await loop.run(
+            "file a bug in ENG", loop.start(""), now=NOW, request_id="r1", steering=steering
+        )
+
+        # Assert
+        assert rig.done == []
+        assert len(run.proposals) == 1
+        assert rig.provider.prompts == []
+
+
 async def test_a_change_of_mind_while_it_is_checked_stops_it(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -304,6 +421,30 @@ async def test_a_change_that_has_begun_ends_and_is_written_down(settings: Settin
         # Assert
         assert rig.done == ["Slow"]
         assert await rig.history() == [("Ran tracker__slow_issue", "asked", False)]
+
+
+async def test_what_begins_while_groot_ends_is_finished_too(settings: Settings) -> None:
+    async with rigged(settings) as rig:
+        # Arrange
+        run = await rig.ask(
+            "go",
+            tool_turn(("tracker__slow_issue", {"title": "One"})),
+            tool_turn(("tracker__slow_issue", {"title": "Two"})),
+            words_count=False,
+        )
+        one, two = run.proposals
+        first = asyncio.create_task(rig.executor.carry_out(one, "asked", NOW))
+        await asyncio.sleep(0.05)
+        ending = asyncio.create_task(rig.executor.close())
+        await asyncio.sleep(0.05)
+        second = asyncio.create_task(rig.executor.carry_out(two, "asked", NOW))
+
+        # Act
+        await ending
+
+        # Assert
+        assert rig.done == ["One", "Two"]
+        await asyncio.gather(first, second)
 
 
 async def test_a_change_that_fails_says_so_and_is_not_tried_again(settings: Settings) -> None:
@@ -390,7 +531,7 @@ async def test_a_rule_covers_only_what_stays_the_same(settings: Settings) -> Non
         assert [action.arguments["project"] for action in run.proposals] == ["OPS"]
 
 
-async def test_a_rule_ends_when_the_tool_gets_another_level(settings: Settings) -> None:
+async def test_a_rule_does_nothing_while_the_tool_has_another_level(settings: Settings) -> None:
     async with rigged(settings) as rig:
         # Arrange
         rig.store.add(CREATE, PermissionLevel.IRREVERSIBLE_WRITE, {}, NOW)
@@ -433,9 +574,10 @@ async def test_a_card_makes_a_rule_that_keeps_where_it_goes(settings: Settings) 
         # Assert
         assert [(one["name"], one["suggested"]) for one in offer["limits"]] == [
             ("project", True),
+            ("reviewers", True),
             ("title", False),
         ]
-        assert rule.same == {"project": "ENG"}
+        assert rule.same == {"project": "ENG", "reviewers": None}
         assert result.status is ActionStatus.EXECUTED
         assert await rig.history() == [(f"Ran {CREATE}", "", True)]
 
@@ -499,9 +641,52 @@ async def test_an_email_is_always_allowed_only_to_given_people(settings: Setting
             approvals.add("rules__send_email", {"to": " "}, NOW)
 
 
+async def test_a_rule_made_without_others_never_reaches_them(settings: Settings) -> None:
+    async with rigged(settings) as rig:
+        # Arrange
+        run = await rig.ask("go", tool_turn((CREATE, ISSUE)), words_count=False)
+        rig.approvals.allow(run.proposals[0].id, None, NOW)
+        more = ISSUE | {"title": "Logout fails"}
+
+        # Act
+        run = await rig.ask(
+            "go on",
+            tool_turn((CREATE, more | {"reviewers": ["stranger"]})),
+            tool_turn((CREATE, more | {"reviewers": []})),
+            words_count=False,
+        )
+
+        # Assert
+        assert rig.done == ["ENG: Logout fails"]
+        assert [action.arguments["reviewers"] for action in run.proposals] == [["stranger"]]
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "held"),
+    [
+        pytest.param("recipients", [f"person{n}@example.com" for n in range(40)], True, id="long"),
+        pytest.param("toRecipients", ["a@example.com"], True, id="in-camel-case"),
+        pytest.param("channel_id", "C1", True, id="by-its-id"),
+        pytest.param("message", {"subject": "Hi", "to": ["a@example.com"]}, True, id="within"),
+        pytest.param("requests", [{"share": {"emailAddress": "a@b.c"}}], True, id="deep-within"),
+        pytest.param("bcc", "", True, id="left-out"),
+        pytest.param("title", "To the moon", False, id="what-it-says"),
+        pytest.param("listing", "Hi", False, id="only-looks-like-it"),
+    ],
+)
+def test_where_a_change_goes_is_held_however_it_is_said(
+    name: str, value: object, held: bool
+) -> None:
+    # Act
+    (limit,) = limits({name: value})
+
+    # Assert
+    assert limit.suggested is held
+
+
 async def test_what_an_email_says_is_no_limit_to_choose(settings: Settings) -> None:
     # Arrange
-    email = {"to": ["a@example.com"], "subject": "Hi", "body": "Hello\nthere", "reply_to": ""}
+    email = {"to": ["a@example.com"], "subject": "Hi", "body": "Hello\nthere", "signature": ""}
 
     # Act
     found = limits(email, ("to", "cc"))
@@ -559,6 +744,33 @@ async def test_a_step_on_the_mac_the_user_ordered_gets_no_card(
     # Assert
     assert helper.commands == [{"action": "confirm", "text": "Send 'hi' to Ariel"} | asked]
     assert run.outcome is Outcome.OK
+
+
+@pytest.mark.parametrize("voice_id", [False, True])
+async def test_what_is_said_to_a_card_orders_nothing_where_only_one_voice_may(
+    settings: Settings, voice_id: bool
+) -> None:
+    # Arrange
+    done: list[str] = []
+    helper = FakeHelper(said={"confirm": "file a bug in ENG instead"})
+    servers = [(shipped_spec("computer"), build_computer_server(helper)), tracker(done)]
+    async with ToolHub(servers) as hub:
+        rig = Rig(settings, hub, done)
+        loop = rig.loop(
+            tool_turn(("computer__confirm", {"action": "Send 'hi' to Ariel"})),
+            tool_turn((CREATE, ISSUE)),
+            checks=[{"ordered": False, "expected": False}, ORDERED],
+            voice_id=voice_id,
+        )
+
+        # Act
+        run = await loop.run(
+            "message Ariel hi", loop.start(""), now=NOW, request_id="r1", can_control=True
+        )
+
+    # Assert
+    assert done == ([] if voice_id else ["ENG: Login fails"])
+    assert len(run.proposals) == (1 if voice_id else 0)
 
 
 async def test_a_hold_the_user_asked_for_is_there_at_once(settings: Settings) -> None:

@@ -2,11 +2,12 @@
 
 A rule only ever allows. It names one tool at the level it had when the user made the rule,
 and the arguments that must stay as they were then, such as who a message goes to: anything
-else of that tool may differ. It ends by itself when the tool's level changes.
+else of that tool may differ. It does nothing while the tool has another level.
 """
 
 import json
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -15,51 +16,63 @@ from groot.domain.permissions import PermissionLevel
 
 # Said of a change that ran because the user's own words ordered it, in place of a rule's id.
 ASKED = "asked"
-# Arguments that say where a change goes or whom it reaches: kept the same unless the user
-# says otherwise.
+# Words for where a change goes, whom it reaches or who may see it: an argument called so is
+# kept the same unless the user says otherwise.
 WHERE = frozenset(
-    {
+    [
         "to",
         "cc",
         "bcc",
         "recipient",
-        "recipients",
+        "attendee",
+        "guest",
+        "invitee",
+        "participant",
+        "member",
         "assignee",
-        "channel",
-        "channel_id",
-        "chat",
-        "chat_id",
+        "reviewer",
         "owner",
+        "user",
+        "people",
+        "person",
+        "contact",
+        "email",
+        "phone",
+        "channel",
+        "chat",
+        "conversation",
+        "group",
+        "audience",
         "org",
         "organization",
         "repo",
         "repository",
         "project",
-        "project_id",
-        "project_key",
         "team",
-        "team_id",
         "workspace",
-        "workspace_id",
         "calendar",
-        "calendar_id",
         "folder",
-        "folder_id",
+        "drive",
         "parent",
-        "parent_id",
         "board",
-        "board_id",
         "list",
-        "list_id",
         "database",
-        "database_id",
         "account",
         "site",
         "space",
-        "space_id",
         "branch",
-    }
+        "base",
+        "visibility",
+        "access",
+        "role",
+        "permission",
+    ]
 )
+# What a name may end with that says nothing of what it names: `channel_id`, `toRecipients`.
+_ENDINGS = frozenset(
+    ["id", "ids", "key", "keys", "name", "names", "slug", "slugs", "address", "addresses", "emails"]
+)
+_WORDS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])")
 # A value longer than this is what the change says, not where it goes.
 LIMIT_CHARS = 200
 
@@ -95,16 +108,45 @@ class Limit:
     fixed: bool
 
 
-def limits(arguments: Mapping[str, object], always: tuple[str, ...] = ()) -> list[Limit]:
+def limits(
+    arguments: Mapping[str, object], always: tuple[str, ...] = (), known: Iterable[str] = ()
+) -> list[Limit]:
     """What a rule made from a change with these arguments could hold on to, those the
-    registry insists on first. An argument it insists on that isn't there has to stay away."""
+    registry insists on first. One that says where it goes is held whatever it is, and has to
+    stay away if it isn't there: `known` are all that the tool takes."""
     found = [Limit(name, arguments.get(name), True, True) for name in always]
-    found += [
-        Limit(name, value, name.lower() in WHERE, False)
-        for name, value in sorted(arguments.items())
-        if name not in always and _is_short(value)
-    ]
+    for name in sorted({*arguments, *known} - set(always)):
+        value = arguments.get(name)
+        given = bool(_plain(value))
+        where = _says_where(name) or _names_where(value)
+        if where or (given and _is_short(value)):
+            found.append(Limit(name, value if given else None, where, False))
     return found
+
+
+def same_change(tool: str, arguments: Mapping[str, object]) -> str:
+    """One text for a change, the same however what it leaves out is left out."""
+    return json.dumps([tool, _given(arguments)], ensure_ascii=False, sort_keys=True)
+
+
+def _given(value: object) -> object:
+    if isinstance(value, Mapping):
+        return {name: _given(part) for name, part in value.items() if _plain(part)}
+    return value.strip() if isinstance(value, str) else value
+
+
+def _says_where(name: str) -> bool:
+    words = [word.lower() for word in _WORDS.findall(name)]
+    while len(words) > 1 and words[-1] in _ENDINGS:
+        words.pop()
+    return any(word in WHERE or word.removesuffix("s") in WHERE for word in words[-1:])
+
+
+def _names_where(value: object) -> bool:
+    """Whether something within it says where: a message with its recipients in it."""
+    if isinstance(value, Mapping):
+        return any(_says_where(name) or _names_where(part) for name, part in value.items())
+    return isinstance(value, list) and any(map(_names_where, value))
 
 
 def _is_short(value: object) -> bool:
