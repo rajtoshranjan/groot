@@ -66,7 +66,15 @@ jobs:
       - name: Install dependencies including voice engines
         run: uv sync --locked --all-extras
       - name: Run the test suite
-        run: uv run --no-sync pytest -ra
+        shell: bash
+        run: |
+          # Keep pytest's exit status and show each failure on the run summary.
+          uv run --no-sync pytest -ra | awk '
+            { print; fflush() }
+            /^(FAILED|ERROR) tests\// {
+              split($2, node, "::")
+              print "::error file=" node[1] "::" $0
+            }'
       - name: Build and verify the Mac helper
         if: runner.os == 'macOS'
         run: |
