@@ -49,7 +49,7 @@ class Link:
                 # The call hears that before the task that knows why has ended.
                 await asyncio.wait({keeper}, timeout=CLOSE_SECONDS)
             if keeper.done() and (not doing.done() or doing.cancelled() or doing.exception()):
-                raise ToolError(_why(keeper))
+                raise _failure(keeper)
             return doing.result()
         finally:
             doing.cancel()
@@ -75,7 +75,7 @@ class Link:
                 await _end(keeper)
                 raise
             if not ready.done():
-                raise ToolError(_why(keeper))
+                raise _failure(keeper)
             self._client, self._keeper = ready.result(), keeper
             return self._client, keeper
 
@@ -100,9 +100,12 @@ def _cut_off(call: asyncio.Task[Any]) -> bool:
     return isinstance(failed, MCPError) and failed.code == CONNECTION_CLOSED
 
 
-def _why(keeper: asyncio.Task[None]) -> str:
+def _failure(keeper: asyncio.Task[None]) -> ToolError:
+    """Why there is no connection, in words, with what caused it."""
     failed = None if keeper.cancelled() else keeper.exception()
-    return reason(failed) if failed is not None else "the connection was closed"
+    error = ToolError(reason(failed) if failed is not None else "the connection was closed")
+    error.__cause__ = failed
+    return error
 
 
 async def _end(task: asyncio.Task[None]) -> None:

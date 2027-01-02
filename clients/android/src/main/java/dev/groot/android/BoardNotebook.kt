@@ -355,7 +355,7 @@ private fun NotebookList(model: NotebookModel, ask: (BoardQuestion) -> Unit) = L
     }
     for (space in model.spaces.spaces) SpaceSection(space, model, ask)
     if (model.spaces.spaces.isNotEmpty()) LibraryNote(
-        "Groot reads PDF, Word, PowerPoint and text files, and can attach any file. " +
+        "Groot reads PDF, Word, PowerPoint, Excel and text files, and can attach any file. " +
             "What it reads for a task goes to your model provider.")
 }
 

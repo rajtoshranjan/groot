@@ -23,6 +23,8 @@
 #   asked for it in your own words; any other is shown to you first.
 # confirm_after_untrusted: once a run has read untrusted content, every change
 #   is shown to you first, whoever asked for it.
+# addresses: arguments that are a web address the tool opens. Once a run has read
+#   untrusted content, one nobody named (you, or a page it read) is shown to you first.
 # internal_tools: callable by Groot's own jobs, never offered to the model.
 # approval_tools: tools that ask you for a yes; a voice reply after one is
 #   always read aloud, never kept quiet.
@@ -115,6 +117,28 @@ confirm_after_untrusted = true
 # Saving a tool that reaches a website or a folder always waits for your yes.
 tool_permissions = { save_tool = "private_write", save_tool_with_access = "irreversible_write", turn_off_tool = "private_write", delete_tool = "private_write", schedule_tool = "private_write", cancel_timer = "private_write", turn_on_tool = "private_write", restore_tool = "private_write", go_back = "private_write", remove_access = "private_write", record_run = "private_write", record_timer = "private_write", purge_deleted = "private_write" }
 internal_tools = ["save_tool", "save_tool_with_access", "check_tool", "made_tools", "made_tool", "turn_on_tool", "restore_tool", "go_back", "remove_access", "record_run", "due_timers", "record_timer", "purge_deleted", "fetch", "list_files", "read_file"]
+
+[servers.skills]
+module = "groot.servers.skills"
+# How things are done for you, as text (docs/skills.md). Saving one changes only
+# Groot's own notes, keeps the version before it and can be undone with one click.
+permission = "read"
+# One is followed in every later conversation: after other people's text, every
+# change is shown first.
+confirm_after_untrusted = true
+tool_permissions = { save_skill = "private_write", forget_skill = "private_write", learn = "private_write", write_skill = "private_write", keep_draft = "private_write", turn = "private_write", delete = "private_write", restore = "private_write", go_back = "private_write", purge_old = "private_write" }
+# Your own clicks, what Groot works out by itself, and cleaning up.
+internal_tools = ["all_skills", "learn", "write_skill", "keep_draft", "turn", "delete", "restore", "go_back", "purge_old"]
+
+[servers.pages]
+module = "groot.servers.pages"
+# What is at a web address, as text (docs/web-pages.md). It only reads: no sign-in, no
+# form, no script, and nothing on this machine or its network.
+permission = "read"
+untrusted_content = true
+# What Groot has read could leave inside an address, so the agent loop decides which
+# one it may open by itself.
+addresses = ["url"]
 
 [servers.workspace]
 module = "groot.servers.workspace"

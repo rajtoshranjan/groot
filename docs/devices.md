@@ -5,7 +5,7 @@ Macs, a Linux box and a laptop, an [Android phone](android.md). It is the same G
 the same conversation and is set up once. No device is special, and you need no account and no VPN.
 
 Each device thinks for itself, on its own full copy of everything. So Groot is as fast on each as on
-one alone, and works on when the others are off.
+one alone, and works on when the others are off. A phone needs [a sign-in of its own](#when-only-the-phone-is-on) for that.
 
 ## Add a device
 
@@ -91,7 +91,7 @@ others take it up by themselves; Groot starts again there for a second or two, o
 - **Model keys.** Put them under **Settings → Model** (`GROOT_ANTHROPIC_API_KEY`, `GROOT_OPENAI_API_KEY`) and every device has
   them. A key in one machine's environment wins there. A model that runs on one machine, such as
   [OCP](ocp.md), stays there: give the others another provider, only on them.
-- **Sign-ins** to ChatGPT, Google and MCP servers reach every device. Sign in again on any one of them, and all are signed in.
+- **Sign-ins** to ChatGPT, Google and MCP servers reach every device. Sign in again on any computer, and all are signed in.
   Claude Code and Codex have sign-ins of their own, which Groot never touches: sign in to them on each machine.
 
 ## The master
@@ -106,6 +106,23 @@ comes then. When the first is back for two minutes, it takes the role again.
 Choose who comes first by dragging them in **Settings → Devices**, or with `groot devices order "Living-room-Pi" "MacBook"`.
 Until you do, those without a battery come first. `GROOT_CAN_BE_MASTER=false` on a device keeps it from ever being
 master. If none of your devices is always on, reminders wait while all of them sleep.
+
+### When only the phone is on
+
+Ask it anything: it answers on its own, with all that Groot knows. Two kinds of sign-in need a thought, though. Those to ChatGPT
+and to MCP servers that open the browser last about an hour, and only one device may renew them: a second one that tried could end them for all. A
+phone never does, as it sleeps too often. So once your computers are off for an hour, a phone that only borrows such a sign-in can't use it, and says so.
+
+**Sign in on the phone as well**, once: **Settings → Model**, and **Settings → MCP Servers** for each of those servers. Groot keeps
+that sign-in on the phone alone, beside the one the others share, and renews it there. Until you do, those pages and **Settings → Devices** tell you what is borrowed. A computer
+that is often on by itself can have its own too: `groot chatgpt-login --here`, `groot mcp login <name> --here`. A model with a
+key, and Google, need none of this. Nor does a phone with such a model among the [backup models](setup.md#choose-a-model): it
+answers with that one meanwhile.
+
+Some of what happens once waits for a computer: the morning briefing (it comes that day, once one is on), heads-ups and mail alerts, the timers of made
+tools, answering on Discord, and learning from what you said. Reminders and timed to-dos ring on the phone.
+
+### Who shows it
 
 A master without banners, such as a box without a screen, still looks after reminders: a device that can show them does.
 
@@ -122,7 +139,7 @@ you say next follows the question you asked last.
   was over 10 minutes ago. **Settings → Notifications** (`GROOT_NOTIFY_WHERE`) can make it all of them always, or those you name. On
   a Mac, moving the mouse or typing counts as using it: the other devices learn when, never what.
 - **One yes.** A card can be answered on any of your devices, and runs once, on the device that made it. If that one is away, Groot
-  shows you the same thing as a new card.
+  shows you the same thing as a new card. When the card is for a web page, the answer comes on the device where you said yes.
 - **"Hey Groot" in a room with several.** The one that heard you loudest answers. They tell each other how loud it was,
   never what you said.
 - **With [Voice ID](voice.md#voice-id)** a voice learned on one device is known on all, and each device has its own switch. If the one that heard
@@ -135,11 +152,12 @@ When a device can't do something, one that can does it: the one there now that c
 nothing but the answer.
 
 - **Claude Code and Codex.** A device without them hands the work over. Is none there that has it? Then it waits, is listed under
-  **Settings → Devices**, and starts by itself once one is. **Cancel** it there or with `groot devices cancel <id>`.
+  **Settings → Devices**, and starts by itself once Groot is open there and on the device you asked at the same time. **Cancel** it there or with `groot devices cancel <id>`.
   After a week it is dropped, and you are told. Give an agent files that are on the device where you ask.
 - **MCP servers.** Each of yours runs on every device where it starts. If its program is missing on one, the others do its
   calls. For a server that reads one machine's files, choose **Runs on: This Mac only** in **Settings → MCP Servers**, or
   `groot mcp runs-on <name> here`.
+- **Skills** are on all of them. Each device works out new ones from what was done on it, so no device waits for another.
 - **Made tools** run anywhere. One that reads a folder runs on the device where you approved the folder.
 
 What is handed over is one call, never a conversation. The card with **Run** appears where you are, and the other device checks for
@@ -154,11 +172,11 @@ Your Mac is controlled only from that Mac. No device can click, type or look at 
 - `groot devices remove "Office-Mac"`, or **Remove…** in Settings, on any other device. Those that
   are on hear of it within seconds, and the rest when they are next on. **Nothing on the removed device is deleted**: once
   it hears of it, it goes on by itself with all it has. Only the sign-ins that two devices can't both renew stay with the others, so sign
-  in to ChatGPT and your MCP servers there again if you go on using it. Both then ring the same reminders and answer the same
+  in to ChatGPT and your MCP servers there again if you go on using it, unless it has sign-ins of its own. Both then ring the same reminders and answer the same
   Discord bot: turn off there what you don't want twice.
 - **You no longer have it?** Choose **It's Lost**, or add `--lost`. Groot then also ends the sign-ins it holds, so you sign in once more on
-  any device, and names the keys only you can change, such as a Discord bot's token. A ChatGPT sign-in made on a phone is the phone's own:
-  end that one at OpenAI. Groot erases nothing on another device:
+  any device, and names the keys only you can change, such as a Discord bot's token. A sign-in the lost device kept to itself, as a phone does,
+  is out of reach: end that one at OpenAI, or where the MCP server is from. Groot erases nothing on another device:
   what Groot knows stays on it, how your voice sounds included, as safe as that device's own disk. Turn on disk encryption, and erase a
   lost Mac or phone with Apple's Find My or Google's Find Hub.
 - `groot devices leave` takes away the device you are on. It keeps everything, but for the same sign-ins.

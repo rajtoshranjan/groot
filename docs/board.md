@@ -40,7 +40,7 @@ what you set; these are for what you look at, and what you can do about it is ri
 | --- | --- | --- |
 | **Today** | Your to-dos, the reminders still to come, and what Groot is working on | Tick one off, cancel one, stop one |
 | **Notebook** | **About you**: what Groot has learned. Then your [workspaces](workspace.md): every document, report and list, drawn rather than read out, and a search through all of it | Add or forget a fact. Make a workspace, drop files on it, delete one for good |
-| **Tools** | The [tools Groot made](made-tools.md): what each does and may reach, its script, its timers, and what it returned lately | Turn one on or off, take a website or folder away, cancel a timer, go back to the script before, delete one |
+| **Tools** | What Groot worked out and waits for your yes. Then the [tools Groot made](made-tools.md): what each does and may reach, its script, its timers, and what it returned lately. Then its [skills](skills.md): how things are done for you | Turn one on or off, go back to how it was before, delete one. Take a website or folder from a tool, cancel a timer. Keep a draft, write a skill or change it |
 | **Activity** | **Outputs**: what every tool gave Groot in the last week, for which question, asked with what. **Changes**: what Groot changed. **Tokens**: [what it used](performance.md#token-usage), by day, activity and model | Look further back |
 
 Ticking off, cancelling and forgetting wait a few seconds with **Undo**. Deleting for good asks

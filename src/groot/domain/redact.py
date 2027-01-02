@@ -40,6 +40,14 @@ _SECRET_WORDS = frozenset(
 
 _KEY_PARTS = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])")
 
+# "password: hunter2", "api_key=abc", "my password is x".
+_GIVEN = re.compile(
+    r"(?i)\b(pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|"
+    r"client[_-]?secret|otp)\b(\"?\s*[:=]\s*\"?|\s+is\s+)([^\s\"',;}]+)"
+)
+# Shorter ones are words far more often.
+_SECRET_LENGTH = 6
+
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
         re.compile(
@@ -55,14 +63,8 @@ _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[api key]"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "[api key]"),
     (re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}"), "[token]"),
-    # "password: hunter2", "api_key=abc", "my password is x": keep the name, drop the value.
-    (
-        re.compile(
-            r"(?i)\b(pass(?:word|wd|phrase)?|pwd|secret|token|api[_-]?key|access[_-]?key|"
-            r"client[_-]?secret|otp)\b(\"?\s*[:=]\s*\"?|\s+is\s+)([^\s\"',;}]+)"
-        ),
-        r"\1\2" + REDACTED,
-    ),
+    # Keep the name, drop the value.
+    (_GIVEN, r"\1\2" + REDACTED),
     # Base64 runs too long to be words: images and other binary data.
     (re.compile(r"[A-Za-z0-9+/]{200,}={0,2}"), "[binary data]"),
 )
@@ -112,6 +114,26 @@ def is_secret_name(name: str) -> bool:
 def holds_secret(text: str) -> bool:
     """Whether `text` has a key, token or password written out in it."""
     return any(pattern.search(text) for pattern, _ in _PATTERNS)
+
+
+def spells_out_secret(text: str) -> bool:
+    """The same for instructions, which may speak of a password without giving one away:
+    "if the password is wrong", "token: see the note"."""
+    if any(pattern.search(text) for pattern, _ in _PATTERNS if pattern is not _GIVEN):
+        return True
+    if any(_luhn(re.sub(r"\D", "", found.group())) for found in _CARD.finditer(text)):
+        return True
+    given = [found.group(3) for found in _GIVEN.finditer(text)]
+    given += [f.group(3) for f in _NAMED.finditer(text) if is_secret_name(f.group(1))]
+    return any(_made_up(value.strip("\"'.")) for value in given)
+
+
+def _made_up(value: str) -> bool:
+    """Whether it looks like a password or key rather than a word."""
+    return len(value) >= _SECRET_LENGTH and (
+        any(char.isdigit() or char in "!@#$%^&*+=~" for char in value)
+        or any(char.isupper() for char in value[1:])
+    )
 
 
 def redact_text(text: str, limit: int = TEXT_LIMIT, *, emails: bool = True) -> str:

@@ -1,4 +1,4 @@
-// The board's Tools: the small tools Groot wrote for itself, what each may reach, its
+// The board's Tools, with the skills beside them (Skills.swift): the small tools Groot wrote for itself, what each may reach, its
 // script and what it returned lately. It reads and changes them only through `groot
 // tools`. Turning one on, going back and bringing one back can be done only here or
 // in the CLI, never by the model. Which model writes them is in Settings.
@@ -163,12 +163,18 @@ final class MadeToolsModel: ReportingModel {
 
 struct ToolsView: View {
     @ObservedObject var model: MadeToolsModel
+    @ObservedObject var skills: SkillsModel
     @ObservedObject var outputs: OutputsModel
+    /// The tool or the skill that is open.
     @State private var shown: String?
 
     var body: some View {
         Group {
-            if let tool = model.tools.first(where: { $0.id == shown }) {
+            if skills.writing != nil {
+                SkillEditor(model: skills)
+            } else if let skill = skills.find(shown) {
+                SkillPage(skill: skill, model: skills) { shown = nil }
+            } else if let tool = model.tools.first(where: { $0.id == shown }) {
                 ToolPage(tool: tool, model: model, outputs: outputs) { shown = nil }
             } else {
                 list
@@ -176,22 +182,32 @@ struct ToolsView: View {
         }
         .overlay(alignment: .bottom) {
             if let deleted = model.deleted {
-                Notice {
-                    HStack {
-                        Text("Deleted \(deleted.title).").font(Typeface.detail).lineLimit(1)
-                        Spacer()
-                        UndoButton { model.undoDelete() }
-                    }
-                }
-                .padding(14)
-            } else {
+                undo(deleted.title, model.undoDelete)
+            } else if let deleted = skills.deleted {
+                undo("“\(deleted.title)”", skills.undoDelete)
+            } else if skills.message.isEmpty || !skills.loaded {
                 ReportNotice(model: model)
+            } else {
+                ReportNotice(model: skills)
             }
         }
     }
 
+    private func undo(_ title: String, _ bringBack: @escaping () -> Void) -> some View {
+        Notice {
+            HStack {
+                Text("Deleted \(title).").font(Typeface.detail).lineLimit(1)
+                Spacer()
+                UndoButton(action: bringBack)
+            }
+        }
+        .padding(14)
+    }
+
     private var list: some View {
         LibraryList {
+            SkillDrafts(model: skills) { shown = $0.id }
+            LibraryHeading(title: "Tools", count: model.tools.count)
             LibraryWaiting(model: model)
             if model.loaded, model.tools.isEmpty {
                 LibraryNote(
@@ -209,6 +225,7 @@ struct ToolsView: View {
                     }
                 }
             }
+            SkillList(model: skills) { shown = $0.id }
         }
     }
 }

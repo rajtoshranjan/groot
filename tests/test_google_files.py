@@ -46,7 +46,7 @@ def connected() -> dict[str, ServerSpec]:
 
 
 def mcp_args(action: str, name: str) -> argparse.Namespace:
-    return argparse.Namespace(action=action, name=name, json=False)
+    return argparse.Namespace(action=action, name=name, json=False, here=False)
 
 
 def test_drive_comes_with_docs_and_sheets_and_every_change_asks_first() -> None:

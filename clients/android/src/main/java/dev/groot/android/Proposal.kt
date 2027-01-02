@@ -21,6 +21,9 @@ class Proposal(
     /** Whether it saves a tool Groot wrote for itself, which has a card of its own. */
     val isMadeTool = tool.startsWith("toolbox__save_tool")
 
+    /** Whether it only opens a web address, and goes on with the question it was for. */
+    val opensAddress = permission == "read"
+
     /** The tool in words: `rules__create_hold` is "Create hold". */
     val title: String
         get() {
@@ -40,6 +43,7 @@ class Proposal(
                 "reversible_write" -> "Changes something outside Groot. You can undo it."
                 "irreversible_write" -> "Changes something outside Groot. It can't be undone."
                 "physical" -> "Acts on something in the physical world."
+                "read" -> "Opens this address. The website sees everything that is in it."
                 else -> "Permission: $permission."
             }
         }
@@ -91,7 +95,8 @@ class Proposal(
     private companion object {
         val KINDS = mapOf("str" to "text", "int" to "whole number", "float" to "number", "bool" to "yes or no")
         val LEADING = listOf(
-            "current_title", "current_start", "title", "summary", "subject", "to", "text", "start", "end", "due")
+            "current_title", "current_start", "title", "summary", "subject", "when", "to", "url", "text", "start", "end",
+            "due")
 
         fun rank(key: String): Int = LEADING.indexOf(key).let { if (it < 0) LEADING.size else it }
 

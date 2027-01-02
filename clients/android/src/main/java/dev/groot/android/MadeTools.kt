@@ -1,4 +1,4 @@
-// The board's Tools: the small tools Groot wrote for itself, what each may reach, its script
+// The board's Tools, with the skills beside them (Skills.kt): the small tools Groot wrote for itself, what each may reach, its script
 // and what it returned lately, after the Mac's MadeTools.swift. It reads and changes them only
 // through `groot tools`. Which model writes them is in Settings.
 package dev.groot.android
@@ -136,25 +136,50 @@ class MadeToolsModel(private val app: GrootApp) : ReportingModel() {
 }
 
 @Composable
-fun ToolsView(model: MadeToolsModel, outputs: OutputsModel) {
+fun ToolsView(model: MadeToolsModel, skills: SkillsModel, outputs: OutputsModel) {
     val tool = model.tools.firstOrNull { it.id == model.shown }
-    BackHandler(tool != null) { model.shown = null }
-    if (tool != null) ToolPage(tool, model, outputs) { model.shown = null } else ToolList(model)
-}
-
-@Composable
-fun ToolsNotice(model: MadeToolsModel) {
-    val deleted = model.deleted ?: return ReportNotice(model)
-    Notice {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Detail("Deleted ${deleted.title}.", Modifier.weight(1f), maxLines = 1)
-            UndoButton(model::undoDelete)
+    val skill = skills.find(skills.shown)
+    val writing = skills.writing
+    val back = {
+        if (writing != null) skills.writing = null
+        else {
+            skills.shown = null
+            model.shown = null
         }
+    }
+    BackHandler(writing != null || skill != null || tool != null, back)
+    when {
+        writing != null -> SkillEditor(writing, skills)
+        skill != null -> SkillPage(skill, skills, back)
+        tool != null -> ToolPage(tool, model, outputs, back)
+        else -> ToolList(model, skills)
     }
 }
 
 @Composable
-private fun ToolList(model: MadeToolsModel) = LibraryList {
+fun ToolsNotice(model: MadeToolsModel, skills: SkillsModel) {
+    val tool = model.deleted
+    val skill = skills.deleted
+    when {
+        tool != null -> Deleted(tool.title, model::undoDelete)
+        skill != null -> Deleted("“${skill.title}”", skills::undoDelete)
+        skills.message.isEmpty() || !skills.loaded -> ReportNotice(model)
+        else -> ReportNotice(skills)
+    }
+}
+
+@Composable
+private fun Deleted(title: String, undo: () -> Unit) = Notice {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Detail("Deleted $title.", Modifier.weight(1f), maxLines = 1)
+        UndoButton(undo)
+    }
+}
+
+@Composable
+private fun ToolList(model: MadeToolsModel, skills: SkillsModel) = LibraryList {
+    SkillDrafts(skills)
+    LibraryHeading("Tools", model.tools.size)
     LibraryWaiting(model)
     if (model.loaded && model.tools.isEmpty() && model.whyNot.isEmpty()) LibraryNote(
         "None yet. When you ask for something Groot can't do, like “What's the rupee at against the dollar?”, " +
@@ -167,6 +192,7 @@ private fun ToolList(model: MadeToolsModel) = LibraryList {
             }
         }
     }
+    SkillList(skills)
 }
 
 @Composable

@@ -4,8 +4,11 @@ A tool's level is set in config/servers.toml when its server is registered,
 never by the server itself, so a new tool cannot quietly gain power.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+
+from groot.domain.addresses import Addresses
 
 
 class PermissionLevel(StrEnum):
@@ -58,6 +61,8 @@ class RunState:
     now_from: int = 0
     # What was known about the user when the conversation opened (profile.md).
     profile: str = ""
+    # The web addresses others than the model have named in it.
+    addresses: Addresses = field(default_factory=Addresses)
 
 
 def decide(
@@ -66,6 +71,7 @@ def decide(
     *,
     asked_only: bool = False,
     confirm_after_untrusted: bool = False,
+    opens: Sequence[str] = (),
 ) -> Decision:
     """Decide whether a tool call may run now.
 
@@ -77,6 +83,9 @@ def decide(
     `confirm_after_untrusted` marks servers whose changes are too hard to judge
     from the user's words, such as a script Groot wrote: after other people's
     text, only a yes to the exact change will do.
+
+    `opens` are the web addresses the call would open. After other people's text, one
+    that nobody named could carry out what was read, so it needs a yes to exactly that.
     """
     if level not in _NO_CONFIRMATION:
         # Writes others can see, and every physical action.
@@ -86,4 +95,6 @@ def decide(
             return Decision.CONFIRM
         if asked_only:
             return Decision.IF_ASKED
+    if run.read_untrusted and not all(run.addresses.knows(a, run.said) for a in opens):
+        return Decision.CONFIRM
     return Decision.ALLOW

@@ -50,6 +50,9 @@ class SlowSession(LLMSession):
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         self._provider.outcomes.extend(outcomes)
 
+    def adopt(self, turn: ModelTurn) -> None:
+        self._provider.adopted.append(turn)
+
     async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         self._provider.started += 1
         step = self._provider.steps.pop(0)

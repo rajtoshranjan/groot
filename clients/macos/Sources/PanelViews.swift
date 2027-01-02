@@ -221,8 +221,8 @@ private struct WaitingRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Circle().fill(Palette.waiting).frame(width: 8, height: 8)
-            Text(count == 1 ? "1 change is waiting for your OK. Nothing has run." :
-                    "\(count) changes are waiting for your OK. Nothing has run.")
+            Text(count == 1 ? "1 thing is waiting for your OK. Nothing has run." :
+                    "\(count) things are waiting for your OK. Nothing has run.")
                 .font(Typeface.detail)
             Spacer()
             Button("Review", action: review).buttonStyle(.secondary)

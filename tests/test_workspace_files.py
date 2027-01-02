@@ -1,25 +1,19 @@
-import zipfile
 from collections.abc import AsyncIterator
-from io import BytesIO
-from pathlib import Path
 
 import pytest
-from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from groot.config import Settings
 from groot.core.workspaces import FILE_BYTES, Workspaces
 from groot.errors import ToolError
-from groot.servers.workspace.documents import text_of
 from groot.servers.workspace.server import build_server
 from groot.servers.workspace.store import Notebook
 from groot.tools.hub import ToolHub
 from tests.conftest import IST, shipped_spec
+from tests.files import damaged, docx, pdf
 
 pytestmark = pytest.mark.anyio
 
 WORD = "xylophone"
-MAIN = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 
 @pytest.fixture
@@ -41,94 +35,6 @@ def workspaces(settings: Settings, hub: ToolHub) -> Workspaces:
 @pytest.fixture
 async def space(workspaces: Workspaces) -> str:
     return str((await workspaces.create("Jobs"))["id"])
-
-
-def pdf(text: str, password: str = "") -> bytes:
-    writer = PdfWriter()
-    page = writer.add_blank_page(300, 300)
-    font = DictionaryObject(
-        {
-            NameObject("/Type"): NameObject("/Font"),
-            NameObject("/Subtype"): NameObject("/Type1"),
-            NameObject("/BaseFont"): NameObject("/Helvetica"),
-        }
-    )
-    page[NameObject("/Resources")] = DictionaryObject(
-        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
-    )
-    if text:
-        content = DecodedStreamObject()
-        content.set_data(f"BT /F1 12 Tf 20 200 Td ({text}) Tj ET".encode())
-        page[NameObject("/Contents")] = content
-    if password:
-        writer.encrypt(password, algorithm="RC4-128")
-    out = BytesIO()
-    writer.write(out)
-    return out.getvalue()
-
-
-def docx(*paragraphs: str) -> bytes:
-    body = "".join(f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>" for text in paragraphs)
-    out = BytesIO()
-    with zipfile.ZipFile(out, "w") as packed:
-        packed.writestr("word/document.xml", f'<w:document xmlns:w="{MAIN}">{body}</w:document>')
-    return out.getvalue()
-
-
-@pytest.mark.parametrize(
-    ("name", "data", "expected"),
-    [
-        ("cv.pdf", pdf("Senior engineer"), "Senior engineer"),
-        ("cv.docx", docx("Ariel", "Engineer"), "Ariel\nEngineer"),
-        ("cv.md", "# Résumé".encode(), "# Résumé"),
-    ],
-)
-def test_text_is_read_from_common_files(
-    tmp_path: Path, name: str, data: bytes, expected: str
-) -> None:
-    # Arrange
-    path = tmp_path / name
-    path.write_bytes(data)
-
-    # Act
-    text = text_of(path)
-
-    # Assert
-    assert text == expected
-
-
-def damaged(name: str, data: bytes) -> bytes:
-    """The same file with the inside of its packed part spoiled."""
-    out = BytesIO()
-    with zipfile.ZipFile(BytesIO(data)) as whole, zipfile.ZipFile(out, "w", 8) as packed:
-        packed.writestr(name, whole.read(name) * 50)
-        start = packed.getinfo(name).header_offset + 30 + len(name)
-    spoiled = bytearray(out.getvalue())
-    spoiled[start : start + 20] = b"\xff" * 20
-    return bytes(spoiled)
-
-
-@pytest.mark.parametrize(
-    ("name", "data", "reason"),
-    [
-        ("spoiled.docx", damaged("word/document.xml", docx("Ariel")), "damaged"),
-        ("cut.pdf", pdf("Senior engineer")[:-200], "could not be read"),
-        ("scan.pdf", pdf(""), "no text"),
-        ("locked.pdf", pdf("secret", "pass"), "password"),
-        ("broken.pdf", b"not a pdf", "could not be read"),
-        ("broken.docx", b"not a zip", "damaged"),
-        ("photo.png", b"\x89PNG\x00\x00", "kind of file"),
-        ("latin.txt", "é".encode("latin-1") + b" and more text", "kind of file"),
-    ],
-)
-def test_a_file_without_text_says_why(tmp_path: Path, name: str, data: bytes, reason: str) -> None:
-    # Arrange
-    path = tmp_path / name
-    path.write_bytes(data)
-
-    # Act & Assert
-    with pytest.raises(ToolError, match=reason):
-        text_of(path)
 
 
 async def test_groot_finds_a_file_by_its_words_and_gets_its_path(

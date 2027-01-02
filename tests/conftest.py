@@ -32,6 +32,8 @@ from groot.llm.base import (
 from groot.servers.computer.helper import HelperReply, Screenshot
 from groot.servers.rules.server import build_server
 from groot.servers.rules.sources import FixtureCalendarSource, FixtureMailSource
+from groot.servers.skills.server import build_server as build_skills_server
+from groot.servers.skills.store import SkillStore
 from groot.servers.toolbox.gate import Gate
 from groot.servers.toolbox.server import build_server as build_toolbox_server
 from groot.servers.toolbox.store import ToolboxStore
@@ -94,6 +96,11 @@ def toolbox_server(
         tz=IST,
         retention=timedelta(days=30),
     )
+
+
+def skills_server(store: SkillStore | None = None) -> MCPServer:
+    """The skills server, in-process, in memory unless given a store."""
+    return build_skills_server(store or SkillStore(None), tz=IST, retention=timedelta(days=30))
 
 
 @pytest.fixture
@@ -199,6 +206,10 @@ class ScriptedSession(LLMSession):
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         self._provider.outcomes.extend(outcomes)
 
+    def adopt(self, turn: ModelTurn) -> None:
+        self.messages.append({"groot": turn.text})
+        self._provider.adopted.append(turn)
+
     async def complete(self, on_text: TextSink | None = None) -> ModelTurn:
         turn = self._provider.turns.pop(0)
         if isinstance(turn, LLMError):
@@ -240,6 +251,8 @@ class ScriptedProvider(BaseLLMProvider):
         self.user_images: list[ImageInput | None] = []
         self.outcomes: list[ToolOutcome] = []
         self.efforts: list[Effort | None] = []
+        # Replies of another model it was told of.
+        self.adopted: list[ModelTurn] = []
         # The sessions told that a question is on its way.
         self.prepared: list[LLMSession] = []
         # Whether another device can go on with its transcripts, and how many were asked for.

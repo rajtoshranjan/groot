@@ -11,6 +11,7 @@ import pytest
 from groot.core.chat import _CONSEQUENCES
 from groot.domain.board.blocks import Block
 from groot.domain.devices import CODE_PREFIX
+from groot.settings_catalog import Kind
 
 ROOT = Path(__file__).resolve().parents[1]
 MAC = ROOT / "clients/macos/Sources"
@@ -225,6 +226,21 @@ def test_whatever_groot_can_draw_is_drawn(folder: Path, name: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("folder", "name"), [(MAC, "Settings.swift"), (PHONE, "Settings.kt")], ids=["mac", "phone"]
+)
+def test_every_kind_of_setting_has_its_control(folder: Path, name: str) -> None:
+    # Arrange: what is typed is the rest.
+    typed = {"text", "path"}
+
+    # Act
+    text = source(folder, name)
+    drawn = {kind for kind in get_args(Kind) if f'"{kind}"' in text}
+
+    # Assert
+    assert drawn == set(get_args(Kind)) - typed
+
+
+@pytest.mark.parametrize(
     ("folder", "name"), [(MAC, "Groot.swift"), (PHONE, "Proposal.kt")], ids=["mac", "phone"]
 )
 def test_what_a_yes_means_is_said_in_the_same_words(folder: Path, name: str) -> None:
@@ -259,6 +275,11 @@ def test_what_a_yes_means_is_said_in_the_same_words(folder: Path, name: str) -> 
         "Groot may not use the camera.",
         "Match System",
         "In the morning briefing",
+        "Waiting for you",
+        "Write a skill",
+        "How it is now",
+        "When Groot should use it",
+        "Groot worked this out, maybe from what others wrote.",
     ],
 )
 def test_the_same_things_are_called_the_same(words: str) -> None:
@@ -270,6 +291,20 @@ def test_the_same_things_are_called_the_same(words: str) -> None:
 
     # Assert
     assert places == {"mac": True, "phone": True}
+
+
+def test_what_is_kept_leads_to_the_same_place() -> None:
+    # Act
+    mac = part(source(MAC, "Privacy.swift"), "places: [String: BoardPlace] = [", "\n    ]")
+    phone = part(source(PHONE, "Privacy.kt"), "PLACES = mapOf(", "\n)")
+
+    # Assert
+    there = dict(re.findall(r'"(\w+)": \.(\w+)', mac))
+    assert len(there) >= 6
+    assert {
+        name: place.replace("_", "").lower()
+        for name, place in re.findall(r'"(\w+)" to BoardPlace\.(\w+)', phone)
+    } == {name: place.lower() for name, place in there.items()}
 
 
 def test_a_camera_looks_for_the_codes_groot_makes() -> None:

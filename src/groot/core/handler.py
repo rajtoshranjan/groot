@@ -21,20 +21,21 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Coroutine, Mapping
+from collections.abc import Coroutine, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any, TypeVar
 
 from groot.agent import instant
 from groot.agent.background import Front, Work
-from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
+from groot.agent.loop import SCREENSHOT, AgentLoop, AgentRun, Conversation, Outcome
 from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.agent.routing import Scope, covers, scope_for
+from groot.agent.skills import FORGET_SKILL, READ_SKILL, SAVE_SKILL, Done
 from groot.agent.speech import Say
 from groot.agent.steering import Steering
 from groot.config import Effort, Settings
-from groot.core.actions import ActionResult
+from groot.core.actions import ActionResult, waiting_line
 from groot.core.context import relevant_profile
 from groot.core.conversations import Carried, Conversations, fresh_start
 from groot.core.events import (
@@ -48,7 +49,8 @@ from groot.core.events import (
 )
 from groot.core.finished import Finished
 from groot.core.jobs.base import Job, JobResult
-from groot.core.presence import Presence
+from groot.core.jobs.skills import SkillsJob
+from groot.core.presence import CARD, Presence
 from groot.core.recap import recap_for
 from groot.core.talks import Talks
 from groot.core.tasks import TaskBoard
@@ -60,11 +62,12 @@ from groot.domain.intent import (
     looks_at_screen,
     without_queue_words,
 )
+from groot.domain.permissions import PermissionLevel
 from groot.domain.redact import redact_text
 from groot.domain.text import truncate
 from groot.domain.timing import MODEL, VOICE, Timings
 from groot.errors import ConfigError, GrootError, LLMError
-from groot.llm.base import BaseLLMProvider, StopReason, Usage
+from groot.llm.base import BaseLLMProvider, StandIn, StopReason, StructuredModel, Usage
 from groot.memory.profile import load_profile
 from groot.storage.actions import ActionStatus
 from groot.storage.journal import Journal
@@ -101,8 +104,16 @@ _KEPT_STEPS = frozenset({"open_app", "open_url"})
 NOTE_CHARS = 600
 # The same for a message of Groot's that the user answers.
 ABOUT_CHARS = 2_000
+# What a yes to a web address on a card says (core/pages.py), and who is said to ask it.
+_GO_ON = "Yes, open it, and go on with what I asked"
+# How many cards with a web address, and how much of the question each was for, are kept.
+MAX_OPENING, OPENING_CHARS = 50, 3_000
 # The same for the first run of a tool it made: an error comes at its end.
 FIRST_RUN_CHARS = 2_000
+# How many of the user's last words a skill may be learned from.
+SAID_TO_LEARN = 6
+# What is done for a question before the model is asked: it can be done again.
+_LOOKED_FIRST = frozenset({SCREENSHOT, READ_SKILL})
 # At most one emoji for other people's talk in this long: more would be a nuisance.
 REACTION_GAP = timedelta(minutes=5)
 
@@ -176,11 +187,14 @@ class EventHandler:
         *,
         local: BaseLLMProvider | None = None,
         finished: Finished | None = None,
+        skills: SkillsJob | None = None,
     ) -> None:
         """`finished` takes the answers of what went on in the background to a client;
-        without it everything is done in front."""
+        without it everything is done in front. `skills` is shown each request that was
+        carried out, for what may be learned from it."""
         self._local = local
         self._finished = finished
+        self._skills = skills
         self._background = agent.background
         self._going: set[asyncio.Task[None]] = set()
         self._settings = settings
@@ -188,22 +202,21 @@ class EventHandler:
         self._board = board
         self._agent = agent
         self._log = request_log
-        provider = agent.provider
 
-        def prepared(usage: Usage | None) -> None:
+        def prepared(by: StructuredModel, usage: Usage | None) -> None:
             with contextlib.suppress(sqlite3.Error):
-                request_log.prepared(
-                    datetime.now(settings.tz), provider.name, provider.model, usage
-                )
+                request_log.prepared(datetime.now(settings.tz), by.name, by.model, usage)
 
-        provider.on_prepared = prepared
+        agent.provider.when_prepared(prepared)
         self._jobs = jobs
         self._trace = trace
-        self._model = f"{provider.name} {provider.model}"
+        self._transcripts = agent.provider.transcripts
+        # The backup the user was last told of, until the chosen model answers again.
+        self._told_of: StandIn | None = None
         # Of one conversation on all of the user's devices, this one's (core/talks.py).
         self.conversations = Conversations(
             timedelta(minutes=settings.conversation_minutes),
-            model=self._model,
+            model=self._transcripts,
             take_up=self._take_up,
         )
         # What passes the conversation on, and knows which device the user is on.
@@ -221,6 +234,8 @@ class EventHandler:
         # Tasks on the Mac take turns: there is one pointer.
         self._lane = asyncio.Lock()
         self._pending: set[asyncio.Future[Any]] = set()
+        # By the id of a card with a web address: the question it was for.
+        self._opening: dict[str, str] = {}
         # When Groot last showed an emoji for talk that wasn't meant for it.
         self._reacted: datetime | None = None
 
@@ -280,7 +295,9 @@ class EventHandler:
         self._trace_result(trace, result)
         return result
 
-    def _trace_result(self, trace: _Trace, result: EventResult) -> None:
+    def _trace_result(
+        self, trace: _Trace, result: EventResult, *, error: str | None = None
+    ) -> None:
         for action in result.client_actions:
             # What is typed into the user's field is kept as a length only.
             self._trace.step(
@@ -291,6 +308,7 @@ class EventHandler:
             outcome=result.outcome,
             latency_ms=(time.monotonic() - trace.started) * 1000,
             answer=result.answer,
+            error=error,
             parent=trace.parent,
         )
 
@@ -305,11 +323,44 @@ class EventHandler:
             ActionStatus.REJECTED: "no to action {id}: it won't run",
         }[result.status]
         said = f"The user said {outcome.format(id=result.action.id)}."
+        if (
+            result.action.permission is PermissionLevel.READ
+            and result.status is ActionStatus.EXECUTED
+        ):
+            # It has gone on with that already (`go_on`).
+            return
         made = result.action.tool in (SAVE_TOOL, SAVE_TOOL_WITH_ACCESS)
         if shown := made and result.status is not ActionStatus.REJECTED:
             gave = html.escape(redact_text(result.output, FIRST_RUN_CHARS))
             said = f"{said} They were shown: “{gave}”"
         self.conversations.note(said, now, tainted=shown)
+
+    async def go_on(self, action_id: str, note: str, *, opens: Sequence[str], now: datetime) -> str:
+        """The user said yes to the web addresses on a card: Groot may open them now, and
+        goes on with the question they were for. Returns the answer, which the card shows."""
+        self.conversations.note(note, now, tainted=True, opens=opens)
+        # Said again: that conversation may be over, or about something else by now.
+        question = self._opening.pop(action_id, "")
+        text = f"{_GO_ON}: “{question}”" if question else f"{_GO_ON}."
+        try:
+            result = await self.handle(UserMessage(text=text, client=CARD))
+        except GrootError as exc:
+            return f"It opens, but I couldn't go on: {exc}"
+        if question:
+            self._opens_for(question, [proposal.id for proposal in result.proposals])
+        more = waiting_line(len(result.proposals)) if result.proposals else ""
+        return "\n".join(part for part in (result.answer, more, result.note) if part)
+
+    def _opens_for(self, question: str, cards: Iterable[str]) -> None:
+        for card in cards:
+            self._opening[card] = truncate(question, OPENING_CHARS)
+        for card in list(self._opening)[:-MAX_OPENING]:
+            del self._opening[card]
+
+    @property
+    def jobs(self) -> frozenset[JobName]:
+        """What can be done on a timer here."""
+        return frozenset(self._jobs)
 
     @property
     def idle(self) -> bool:
@@ -323,7 +374,7 @@ class EventHandler:
     async def warm_up(self) -> None:
         """Load only the selected provider's library, without starting a conversation."""
         try:
-            await self._agent.provider.warm_up()
+            await self._agent.provider.main.warm_up()
         except Exception as exc:
             # A question can try again. A library failure must not stop the local service.
             log.warning("Could not preload the model library: %s", type(exc).__name__)
@@ -359,7 +410,7 @@ class EventHandler:
         if (
             ready is not None
             and (ready.profile, ready.effort) == (profile, effort)
-            and ready.made == self._agent.made_index
+            and ready.able == self._agent.able
             and covers(ready.scope, scope)
         ):
             return ready
@@ -538,6 +589,7 @@ class EventHandler:
         work: asyncio.Task[EventResult],
     ) -> None:
         """Waits for work in the background, then has the user told how it ended."""
+        why = None
         try:
             await self._set_task(active.task_id, BACKGROUND)
             result = await work
@@ -552,7 +604,7 @@ class EventHandler:
             # Not done yet: Groot is going away.
             work.cancel()
             self._background.remove(active)
-        self._trace_result(trace, result)
+        self._trace_result(trace, result, error=why)
         self._bring_back(active, stand_in, event, result)
         if self._finished is not None and result.outcome != Outcome.STOPPED:
             await self._finished.tell(
@@ -728,6 +780,7 @@ class EventHandler:
         try:
             run = await self._ask(trace, event, question, conversation, active, say=say)
             self._keep_exchange(trace, question, run, tainted=conversation.state.read_untrusted)
+            self._show_to_learn(question, run, conversation)
             total = _combined(total, run)
             while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
                 entry = active.queued.pop(0)
@@ -748,6 +801,7 @@ class EventHandler:
                         say(run.answer)
                     run.streamed = True
                 self._keep_exchange(trace, asked, run, tainted=conversation.state.read_untrusted)
+                self._show_to_learn(asked, run, conversation)
                 total = _combined(total, run)
         finally:
             for entry in active.queued:
@@ -781,7 +835,20 @@ class EventHandler:
             streamed=total.streamed and not away,
             timings=timings,
             reaction=self._now_and_then(total.reaction, trace.now),
+            note=self._note(total.backup),
         )
+
+    def _note(self, backup: StandIn | None) -> str:
+        """What the user is told under an answer, apart from it."""
+        learned = self._skills.news() if self._skills is not None else ""
+        return " ".join(part for part in (self._note_backup(backup), learned) if part)
+
+    def _note_backup(self, backup: StandIn | None) -> str:
+        """That another model answered, and why: once, until something about it changes."""
+        told, self._told_of = self._told_of, backup
+        if backup is None or backup == told:
+            return ""
+        return f"{backup.because} {backup.model} answered instead.".strip()
 
     def _now_and_then(self, reaction: str, now: datetime) -> str:
         """A reaction to other people's talk, but not to every line of it."""
@@ -797,9 +864,9 @@ class EventHandler:
         conversation = self._start_with(carried.scope, carried.effort)
         state = conversation.state
         state.read_untrusted, state.now_from = carried.read_untrusted, carried.now_from
-        state.said = list(carried.said)
+        state.said, state.addresses = list(carried.said), carried.addresses
         conversation.notes, conversation.past = list(carried.notes), list(carried.past)
-        if carried.transcript is not None and carried.model == self._model:
+        if carried.transcript is not None and carried.model == self._transcripts:
             try:
                 conversation.session.resume(carried.transcript)
             except LLMError as exc:
@@ -867,11 +934,12 @@ class EventHandler:
             try:
                 run = await ask()
             except LLMError as exc:
-                if not brought or run.tools_called:
+                if not brought or set(run.tools_called) - _LOOKED_FIRST:
                     raise
                 log.warning("a conversation from another device was refused: %s", exc)
                 fresh = self._start_with(conversation.scope, conversation.effort)
                 conversation.session, conversation.questions = fresh.session, 0
+                conversation.given = fresh.given
                 conversation.notes, conversation.state.said = notes, said
                 conversation.recap = conversation.history()
                 run = AgentRun()
@@ -885,6 +953,8 @@ class EventHandler:
             await self._drop_overheard_task(active.task_id)
         else:
             self.conversations.add(conversation, question, run.answer, trace.now)
+            opening = (a.id for a in run.proposals if a.permission is PermissionLevel.READ)
+            self._opens_for(question, opening)
             await self._set_task(active.task_id, _task_status(run))
         return run
 
@@ -931,6 +1001,25 @@ class EventHandler:
                 self._aside(self._learn_now())
 
         asyncio.get_running_loop().call_soon(write)
+
+    def _show_to_learn(self, question: str, run: AgentRun, conversation: Conversation) -> None:
+        """Puts a request that was carried out before what learns from it (core/jobs/skills.py)."""
+        # One the model kept something of already has nothing more to teach.
+        kept = SAVE_SKILL in run.tools_called or FORGET_SKILL in run.tools_called
+        if self._skills is None or run.outcome is not Outcome.OK or kept:
+            return
+        state = conversation.state
+        self._skills.saw(
+            Done(
+                at=datetime.now(self._settings.tz),
+                said=tuple(state.said[-SAID_TO_LEARN:]),
+                steps=tuple(run.steps),
+                used=tuple(run.skills),
+                corrected=run.corrected
+                or (conversation.questions > 1 and classify(question) is Intent.CORRECTION),
+                tainted=state.read_untrusted,
+            )
+        )
 
     async def _learn_now(self) -> None:
         """Saves what the user just asked to remember, without waiting for the timer."""
@@ -1053,6 +1142,10 @@ class EventHandler:
         model: str = "",
     ) -> dict[str, int]:
         """Logs the request; returns where its time went, in milliseconds per stage."""
+        main, backup = self._agent.provider.main, run.backup
+        if provider is None:
+            provider = backup.provider if backup else main.name
+            model = backup.model if backup else main.model
         latency = (time.monotonic() - trace.started) * 1000
         timings = Timings()
         timings.merge(trace.timings)
@@ -1063,8 +1156,8 @@ class EventHandler:
                 created_at=trace.now,
                 client=trace.client,
                 event_type=trace.event_type,
-                provider=provider or self._agent.provider.name,
-                model=model if provider else self._agent.provider.model,
+                provider=provider,
+                model=model,
                 outcome=outcome,
                 tools_called=run.tools_called,
                 usage=run.usage,
@@ -1158,6 +1251,7 @@ def _combined(total: AgentRun, run: AgentRun) -> AgentRun:
         proposals=total.proposals + run.proposals,
         fills=total.fills + run.fills,
         written=total.written + run.written,
+        backup=run.backup,
         controlled=total.controlled or run.controlled,
         must_speak=total.must_speak or run.must_speak,
         speak=total.speak or run.speak,

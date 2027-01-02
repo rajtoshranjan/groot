@@ -22,7 +22,8 @@ from datetime import datetime, timedelta
 
 from groot.domain.intent import COMMAND_VERBS, about_own_records, normal
 from groot.domain.text import truncate
-from groot.storage.journal import Entry, Journal, topic_words
+from groot.domain.words import topic_words
+from groot.storage.journal import Entry, Journal
 
 ASKED = 8
 ANSWERED = 3

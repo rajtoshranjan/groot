@@ -13,8 +13,7 @@ user's own clicks, never the model's.
 """
 
 import secrets
-from collections.abc import Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
@@ -25,8 +24,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from groot.domain.made import Scalar, ToolPlan, plan_from
 from groot.domain.text import strip_links, truncate
-from groot.errors import ToolError as Refused
 from groot.servers.local import LocalServer
+from groot.servers.refusals import saying_why
 from groot.servers.reminders.recurrence import describe_repeat, next_occurrence, parse_repeat
 from groot.servers.timeutil import parse_local
 from groot.servers.toolbox.gate import Gate
@@ -140,7 +139,7 @@ def build_server(
                     f"it runs on a timer ({timer.title}), where nothing may be changed: "
                     "cancel that timer first"
                 )
-            with _told():
+            with saying_why():
                 plan.arguments(timer.arguments)
 
     def checked(fields: dict[str, Any], tool_id: str | None) -> tuple[ToolPlan, MadeTool | None]:
@@ -148,7 +147,7 @@ def build_server(
         old = kept(tool_id) if tool_id else None
         if old is not None and elsewhere(old):
             raise ToolError(f"its folder is on {ELSEWHERE}: they can ask for the change there")
-        with _told():
+        with saying_why():
             plan = plan_from(fields)
             folders = tuple(dict.fromkeys(str(gate.folder(f)) for f in plan.folders))
         plan = plan.model_copy(update={"folders": folders})
@@ -399,7 +398,7 @@ def build_server(
             raise ToolError("set repeat, such as every:30m: it has to look more than once")
         if len(store.timers()) >= MAX_TIMERS:
             raise ToolError(f"at most {MAX_TIMERS} timers: cancel one first")
-        with _told():
+        with saying_why():
             given = tool.plan.arguments(arguments or {})
         heading = truncate(strip_links(" ".join(title.split())), TITLE_CHARS)
         if not heading:
@@ -453,6 +452,7 @@ def build_server(
                     "seen": timer.seen,
                     "told_today": timer.told if timer.told_on == today else 0,
                     "runs_on": elsewhere(kept(timer.tool_id)),
+                    "uses": list(kept(timer.tool_id).plan.uses),
                 }
                 for timer in store.due(now())
             ]
@@ -509,32 +509,22 @@ def build_server(
         tool_id: str, url: str, params: dict[str, Scalar] | None = None
     ) -> dict[str, Any]:
         """Internal: read a page of a website approved for this tool."""
-        with _told():
+        with saying_why():
             return await gate.fetch(reaching(tool_id).sites, url, params or {})
 
     @server.tool()
     def list_files(tool_id: str, folder: str) -> dict[str, Any]:
         """Internal: the text files in a folder approved for this tool."""
-        with _told():
+        with saying_why():
             return gate.list_files(folders_of(tool_id), folder)
 
     @server.tool()
     def read_file(tool_id: str, path: str) -> dict[str, Any]:
         """Internal: a text file in a folder approved for this tool."""
-        with _told():
+        with saying_why():
             return gate.read_file(folders_of(tool_id), path)
 
     return server
-
-
-@contextmanager
-def _told() -> Iterator[None]:
-    """Passes on why something was refused. As any other error it would reach the
-    model without its reason, and the server's log with a traceback."""
-    try:
-        yield
-    except Refused as exc:
-        raise ToolError(str(exc)) from None
 
 
 def _can_go_back(tool: MadeTool) -> bool:

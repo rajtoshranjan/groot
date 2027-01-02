@@ -6,13 +6,49 @@ import pytest
 from groot.config import REPO_ROOT
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ConfigError
-from groot.tools.registry import load_servers
+from groot.tools.registry import SERVER_NAME, load_registry, load_servers, save_registry
 
 
 def write(tmp_path: Path, body: str) -> Path:
     path = tmp_path / "servers.toml"
     path.write_text(body)
     return path
+
+
+OWN = REPO_ROOT / "config" / "servers.toml"
+
+
+def test_a_server_of_yours_with_a_new_name_of_groots_goes_on_under_another(tmp_path: Path) -> None:
+    # Arrange: added before Groot had servers by these names itself.
+    yours = write(
+        tmp_path,
+        'disabled = ["pages", "gmail"]\n'
+        '[servers.pages]\ncommand = "mine"\n[servers.my_pages]\ncommand = "other"\n'
+        '[servers.skills]\nurl = "https://mcp.example.test/mcp"\n',
+    )
+
+    # Act
+    registry = load_registry(OWN, yours)
+    save_registry(registry, yours)
+
+    # Assert
+    assert {s.name: s.command or s.url for s in registry.added} == {
+        "my_my_pages": "mine",
+        "my_pages": "other",
+        "my_skills": "https://mcp.example.test/mcp",
+    }
+    # What was off stays off, and Groot's own by that name is on.
+    assert registry.disabled == {"my_my_pages", "gmail"}
+    assert {"pages", "skills", "my_pages", "my_skills"} <= {s.name for s in registry.active()}
+    assert load_registry(OWN, yours) == registry
+
+
+def test_every_name_of_groots_leaves_room_for_yours() -> None:
+    # Act
+    names = [s.name for s in load_servers(OWN)]
+
+    # Assert
+    assert [name for name in names if not SERVER_NAME.match(f"my_{name}")] == []
 
 
 def test_shipped_registry_loads() -> None:
@@ -26,6 +62,7 @@ def test_shipped_registry_loads() -> None:
     assert set(specs) == {
         "rules",
         "toolbox",
+        "skills",
         "google_calendar",
         "gmail",
         "memory",
@@ -37,6 +74,7 @@ def test_shipped_registry_loads() -> None:
         "whiteboard",
         "desk",
         "computer",
+        "pages",
     }
     rules, memory, reminders = specs["rules"], specs["memory"], specs["reminders"]
     # Google is reached only by the rules server, with the Google sign-in.

@@ -37,15 +37,30 @@ class SettingsTest {
     }
 
     @Test
-    fun `a provider's settings show only while it is chosen`() {
+    fun `a provider's settings show while it answers or stands in, and not otherwise`() {
         // Arrange
-        val chosen = setting("""{"name": "llm_provider", "kind": "choice", "value": "openai"}""")
-        val key = setting("""{"name": "openai_api_key", "kind": "secret", "provider": "openai"}""")
-        val other = setting("""{"name": "compat_model", "kind": "str", "provider": "openai_compatible"}""")
+        val catalog = Catalog(JSONObject("""{"providers": ["chatgpt", "openai"], "settings": [
+            {"name": "chatgpt_model", "kind": "text", "provider": "chatgpt"},
+            {"name": "openai_api_key", "kind": "secret", "provider": "openai"},
+            {"name": "compat_model", "kind": "text", "provider": "openai_compatible"}]}"""))
 
-        // Act & Assert
-        assertTrue(key.isVisible(listOf(chosen, key, other)))
-        assertFalse(other.isVisible(listOf(chosen, key, other)))
+        // Act
+        val shown = catalog.settings.filter { it.isVisible(catalog) }.map { it.name }
+
+        // Assert
+        assertEquals(listOf("chatgpt_model", "openai_api_key"), shown)
+    }
+
+    @Test
+    fun `a list keeps its order and is no field to type in`() {
+        // Act
+        val backups = setting("""{"name": "backup_models", "kind": "list", "value": "anthropic, chatgpt/gpt-6.2-sol"}""")
+        val none = setting("""{"name": "backup_models", "kind": "list", "value": ""}""")
+
+        // Assert
+        assertEquals(listOf("anthropic", "chatgpt/gpt-6.2-sol"), backups.items)
+        assertEquals(emptyList<String>(), none.items)
+        assertFalse(backups.isTyped)
     }
 
     @Test

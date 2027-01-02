@@ -360,17 +360,17 @@ class SyncedDatabase:
                     keep(taking.lost)
             if not page.more:
                 self._unmended = False
-            if taking.deleted:
-                self._shrink_log()
             return Applied(frozenset(taking.tables), tuple(taking.lost))
 
-    def _shrink_log(self) -> None:
-        """What was deleted is in the log of changes until that is emptied. Not while
-        somebody reads: it is emptied sooner or later anyway."""
-        db = self._db()
-        db.execute("PRAGMA busy_timeout = 0")
-        db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
-        db.execute(f"PRAGMA busy_timeout = {BUSY_SECONDS * 1000}")
+    def empty_log(self) -> bool:
+        """What was deleted is in the log of changes until that is emptied. It can't be while
+        somebody reads, and isn't waited for: then it is still to be done."""
+        with self._lock:
+            db = self._db()
+            db.execute("PRAGMA busy_timeout = 0")
+            [(busy, *_)] = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            db.execute(f"PRAGMA busy_timeout = {BUSY_SECONDS * 1000}")
+            return not busy
 
     def _mend(self) -> None:
         """What belonged to something deleted elsewhere meanwhile goes too, or finds a new

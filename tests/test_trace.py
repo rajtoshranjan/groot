@@ -405,9 +405,10 @@ async def test_what_each_tool_returned_can_be_looked_at(settings: Settings) -> N
     )
 
     # Act
-    broken, count = outputs(settings.trace_db_path, IST, Window(), datetime.now(IST))
+    found = outputs(settings.trace_db_path, IST, Window(), datetime.now(IST))
 
-    # Assert
+    # Assert: the two ran at the same time, so either may come first.
+    broken, count = sorted(found, key=lambda output: str(output["tool"]))
     assert (count["tool"], count["question"], count["failed"]) == (
         "notes: count",
         "How many notes?",

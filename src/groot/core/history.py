@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from groot.agent.skills import ALL_SKILLS
+from groot.domain.permissions import PermissionLevel
 from groot.errors import ToolError
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
 from groot.storage.writes import Write, WriteLog
@@ -36,6 +38,9 @@ LABELS = {
     "toolbox__delete_tool": "Deleted a tool",
     "toolbox__schedule_tool": "Put a tool on a timer",
     "toolbox__cancel_timer": "Cancelled a tool's timer",
+    "skills__save_skill": "Learned how to do something",
+    "skills__learn": "Worked out how to do something",
+    "skills__forget_skill": "Forgot how to do something",
     "whiteboard__show": "Drew on the board",
     "whiteboard__clear": "Changed what is on the board",
     "whiteboard__window": "Opened or closed the board",
@@ -55,6 +60,8 @@ _LISTS = (
     ("memory__list_memories", "facts", "fact"),
     ("toolbox__show_tools", "tools", "name"),
     ("whiteboard__look", "cards", "title"),
+    (ALL_SKILLS, "skills", "title"),
+    (ALL_SKILLS, "drafts", "title"),
 )
 
 GONE = "(no longer listed)"
@@ -96,17 +103,22 @@ class History:
         """Everything Groot changed from `cutoff` on, oldest first."""
         texts = await self._current_texts()
         entries = [self._unasked(w, texts) for w in self._writes.since(cutoff)]
-        entries += [self._confirmed(a) for a in self._actions.confirmed_since(cutoff)]
+        entries += [
+            self._confirmed(action)
+            for action in self._actions.confirmed_since(cutoff)
+            # A web page the user let Groot open changed nothing.
+            if action.permission is not PermissionLevel.READ
+        ]
         return sorted(entries, key=lambda e: e.at)
 
     async def _current_texts(self) -> dict[str, str]:
         """Id to text for everything listed right now."""
         texts: dict[str, str] = {}
         for tool, key, text_key in _LISTS:
-            if self._hub.get(tool) is None:
+            if self._hub.lookup(tool) is None:
                 continue
             try:
-                items: list[dict[str, Any]] = (await self._hub.call_user_json(tool, {}))[key]
+                items: list[dict[str, Any]] = (await self._hub.read_json(tool, {}))[key]
             except ToolError:
                 continue
             texts.update({item["id"]: item[text_key] for item in items})

@@ -16,7 +16,7 @@ from groot.core.devices import (
     this_machine,
 )
 from groot.domain.devices import FORMAT, Admission, Answers, Contact, Follower, Invitation, Message
-from groot.errors import DeviceCopied, DeviceError
+from groot.errors import DeviceCopied, DeviceError, DeviceUnreachable
 from tests.fake_network import FakeLine, Network, device, until
 
 pytestmark = pytest.mark.anyio
@@ -243,6 +243,31 @@ async def test_device_is_live_while_it_answers(tmp_path: Path) -> None:
 
     # Assert
     assert (before, after) == ([True], [False])
+
+
+async def test_an_answer_from_before_a_sleep_is_no_sign_of_life(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: this device is put away while the other's answer is on its way.
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    network.later(minutes=1)
+    answer = desktop.answer
+
+    async def then_it_sleeps(device: str, message: Message) -> Message:
+        reply = await answer(device, message)
+        network.later(hours=8)
+        return reply
+
+    line = network.lines[(await ids(laptop))["desktop"]]
+    monkeypatch.setattr(line.answers, "answer", then_it_sleeps)
+
+    # Act
+    await laptop.ask_around()
+
+    # Assert
+    assert laptop.live() == []
 
 
 async def test_removed_device_is_refused_and_told(tmp_path: Path) -> None:
@@ -844,3 +869,91 @@ async def test_a_device_is_not_there_for_longer_because_the_clock_was_set_back(
     # Assert
     assert mac.live() == []
     assert mac.last_seen(await pi.id()) is None
+
+
+class Mute:
+    """A device that was there a moment ago and answers nothing."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.asked = asyncio.Event()
+        monkeypatch.setattr("groot.core.devices.STILL_THERE_EVERY", 0.005)
+        monkeypatch.setattr(FakeLine, "ask", self.ask)
+
+    async def ask(self, *_: object, **__: object) -> dict[str, Any]:
+        self.asked.set()
+        await asyncio.Event().wait()
+        raise AssertionError("nobody ends this but the one who asked")
+
+
+async def test_nobody_waits_for_a_device_that_has_gone_since(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    mute = Mute(monkeypatch)
+    asking = asyncio.create_task(laptop.ask(await desktop.id(), {"ask": "call"}, wait=150))
+    await mute.asked.wait()
+
+    # Act
+    network.later(seconds=20)
+    await asyncio.sleep(0.03)
+    early = asking.done()
+    network.later(seconds=10)
+
+    # Assert
+    with pytest.raises(DeviceUnreachable):
+        await asking
+    assert not early
+
+
+async def test_one_that_takes_long_and_is_still_there_is_waited_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    monkeypatch.setattr("groot.core.devices.STILL_THERE_EVERY", 0.005)
+    done = asyncio.Event()
+
+    async def slow(_: str, __: Message) -> Message:
+        await done.wait()
+        return {"said": "here it is"}
+
+    desktop.answers["call"] = slow
+    asking = asyncio.create_task(laptop.ask(await desktop.id(), {"ask": "call"}, wait=150))
+
+    # Act
+    for _ in range(6):
+        network.later(seconds=20)
+        await laptop.ask_around()
+        await asyncio.sleep(0.01)
+    done.set()
+
+    # Assert
+    assert await asking == {"said": "here it is"}
+
+
+async def test_everybody_is_asked_only_once_in_a_while_who_is_there(tmp_path: Path) -> None:
+    # Arrange
+    network = Network()
+    laptop, desktop = device(network, tmp_path, "laptop"), device(network, tmp_path, "desktop")
+    await join(laptop, desktop)
+    key = await desktop.id()
+    network.away.add(key)
+    network.later(minutes=5)
+    line = network.lines[await laptop.id()]
+    line.asked.clear()
+
+    # Act
+    there = [await laptop.is_there(key) for _ in range(3)]
+    asked = len(line.asked)
+    network.away.clear()
+    network.later(minutes=1)
+    later = await laptop.is_there(key)
+
+    # Assert
+    assert (there, asked) == ([False] * 3, 1)
+    assert later

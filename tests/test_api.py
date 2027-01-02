@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from pydantic import SecretStr
 from groot.agent.loop import AgentLoop
 from groot.api.app import create_app
 from groot.api.auth import create_token
-from groot.bootstrap import Services, build_group
+from groot.bootstrap import Services, bring_back, build_group
 from groot.config import Effort, Settings
 from groot.core.actions import ActionExecutor
 from groot.core.board import Board
@@ -32,6 +33,7 @@ from groot.core.nearest import Nearest
 from groot.core.presence import Presence
 from groot.core.privacy import Privacy
 from groot.core.reminders import ReminderList
+from groot.core.skills import SkillBook
 from groot.core.tasks import TaskBoard
 from groot.core.telling import Telling
 from groot.core.todos import TodoList
@@ -48,6 +50,7 @@ from groot.servers.desk.server import build_server as build_desk_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.reminders.server import build_server as build_reminders_server
 from groot.servers.reminders.store import ReminderStore
+from groot.servers.skills.store import SkillStore
 from groot.servers.todos.server import build_server as build_todos_server
 from groot.servers.todos.store import TodoStore
 from groot.servers.toolbox.store import ToolboxStore
@@ -69,6 +72,7 @@ from tests.conftest import (
     ScriptedProvider,
     ScriptedSession,
     shipped_spec,
+    skills_server,
     text_turn,
     tool_turn,
     toolbox_server,
@@ -138,6 +142,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
             (shipped_spec("memory"), build_memory_server(s.profile_path)),
             (shipped_spec("workspace"), build_workspace_server(notebook)),
             (shipped_spec("toolbox"), toolbox_server(s, ToolboxStore(s.toolbox_path))),
+            (shipped_spec("skills"), skills_server(SkillStore(s.skills_path))),
             (
                 shipped_spec("whiteboard"),
                 build_whiteboard_server(
@@ -172,6 +177,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 history=History(hub, writes, store),
                 memories=Memories(hub),
                 toolbox=Toolbox(hub, agent.made_changed),
+                skills=SkillBook(hub, agent.skills_changed),
                 privacy=Privacy(s, hub, workspaces, None, NO_TRACE, lambda: None),
                 workspaces=workspaces,
                 finished=finished,
@@ -188,6 +194,7 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 board=board,
                 group=group,
                 work=work,
+                bring_back=partial(bring_back, hub, group),
             )
 
     create_token(settings.api_token_path)
@@ -472,6 +479,7 @@ def test_privacy_lists_what_is_kept_and_deletes_only_what_it_may(
         "todos",
         "reminders",
         "made_tools",
+        "skills",
         "workspace",
         "board",
         "journal",
@@ -689,6 +697,56 @@ def test_made_tools_say_what_is_wrong_and_need_the_token(
     # Assert
     answers = (unknown, missing, timer, odd, unauthenticated)
     assert [r.status_code for r in answers] == [409, 404, 404, 422, 401]
+
+
+def test_skills_are_written_listed_and_changed(settings: Settings) -> None:
+    # Arrange
+    weekly = {"title": "Weekly report", "when": "On Fridays", "how": "1. Ask\n2. Send"}
+    with build_client(settings, ScriptedProvider(settings, [])) as client:
+        headers = auth(settings)
+
+        # Act
+        saved = client.post("/skills", json=weekly, headers=headers).json()
+        client.post("/skills", json=weekly | {"how": "1. Send", "id": saved["id"]}, headers=headers)
+        (changed,) = client.get("/skills", headers=headers).json()["skills"]
+        path = f"/skills/{saved['id']}"
+        statuses = [
+            client.post(f"{path}/back", headers=headers).status_code,
+            client.post(f"{path}/off", headers=headers).status_code,
+            client.post(f"{path}/on", headers=headers).status_code,
+            client.delete(path, headers=headers).status_code,
+        ]
+        gone = client.get("/skills", headers=headers).json()
+        back = client.post(f"{path}/restore", headers=headers).status_code
+        (again,) = client.get("/skills", headers=headers).json()["skills"]
+
+    # Assert
+    assert (changed["how"], changed["can_go_back"]) == ("1. Send", True)
+    assert [*statuses, back] == [204] * 5
+    assert (gone["skills"], gone["deleted"][0]["title"]) == ([], "Weekly report")
+    assert (again["how"], again["on"]) == ("1. Ask\n2. Send", True)
+
+
+def test_a_skill_file_is_taken_in_and_a_bad_one_is_refused(settings: Settings) -> None:
+    # Arrange
+    file = "---\nname: weekly-report\ndescription: On Fridays\n---\n\n1. Send it"
+    with build_client(settings, ScriptedProvider(settings, [])) as client:
+        headers = auth(settings)
+
+        # Act
+        taken = client.post("/skills", json={"file": file}, headers=headers)
+        nameless = client.post("/skills", json={"file": "just words"}, headers=headers)
+        empty = client.post("/skills", json={"title": "x"}, headers=headers)
+        unknown = client.post("/skills/nope/keep", headers=headers)
+        missing = client.delete("/skills/nope", headers=headers)
+        anyone = client.get("/skills")
+        (skill,) = client.get("/skills", headers=headers).json()["skills"]
+
+    # Assert
+    answers = (taken, nameless, empty, unknown, missing, anyone)
+    assert [r.status_code for r in answers] == [200, 409, 409, 409, 404, 401]
+    assert "start it with a heading" in nameless.json()["detail"]
+    assert (skill["title"], skill["when"]) == ("Weekly report", "On Fridays")
 
 
 @pytest.mark.parametrize(
@@ -1098,3 +1156,37 @@ def test_a_run_that_waits_for_a_device_is_listed_and_cancelled(
     ]
     assert (cancelled.status_code, again.status_code) == (204, 404)
     assert client.get("/devices", headers=headers).json()["work"] == []
+
+
+def test_a_phone_sleeps_until_the_next_reminder_or_to_do(settings: Settings) -> None:
+    # Arrange
+    tomorrow = datetime.now(IST).replace(microsecond=0) + timedelta(days=1)
+
+    def at(hours: int) -> str:
+        return (tomorrow + timedelta(hours=hours)).replace(tzinfo=None).isoformat()
+
+    provider = ScriptedProvider(
+        settings,
+        [
+            tool_turn(("reminders__create_reminder", {"text": "Stretch", "at": at(5)})),
+            text_turn("Set."),
+            tool_turn(("todos__add_todo", {"text": "Send the deck", "due": at(2)})),
+            text_turn("Added."),
+        ],
+    )
+    with build_client(settings, provider) as client:
+
+        def upcoming() -> Any:
+            return client.get("/reminders/next", headers=auth(settings)).json()["at"]
+
+        # Act
+        before = upcoming()
+        client.post("/events", json={"text": "Remind me to stretch"}, headers=auth(settings))
+        reminder = upcoming()
+        client.post("/events", json={"text": "I owe Ariel the deck"}, headers=auth(settings))
+        todo = upcoming()
+
+    # Assert
+    assert before is None
+    assert datetime.fromisoformat(reminder) == tomorrow + timedelta(hours=5)
+    assert datetime.fromisoformat(todo) == tomorrow + timedelta(hours=2)

@@ -1,14 +1,13 @@
 """MCP surface for the private notebook and its background workers."""
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
 from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from groot.domain import backlog
@@ -16,23 +15,15 @@ from groot.domain.text import truncate
 from groot.domain.workspace import Attached, WorkspaceRef
 from groot.errors import ToolError as Refused
 from groot.llm.agent_cli import Agent
+from groot.servers.documents import text_of
+from groot.servers.refusals import saying_why
 from groot.servers.workspace.agents import Runs, Settled
-from groot.servers.workspace.documents import text_of
-from groot.servers.workspace.store import Kind, Label, Notebook, View
+from groot.servers.workspace.store import BODY_LIMIT, Kind, Label, Notebook, View
 
 Offset = Annotated[int, Field(ge=0, le=10_000_000)]
 Page = Annotated[int, Field(ge=1, le=25)]
 # Reading a file that takes longer gives up on its text, never on the file.
 READ_SECONDS = 60
-
-
-@contextmanager
-def saying_why() -> Iterator[None]:
-    """A refusal reaches the caller in words; the SDK hides any other error's."""
-    try:
-        yield
-    except Refused as exc:
-        raise ToolError(str(exc)) from exc
 
 
 START_RUN = """\
@@ -282,7 +273,7 @@ def build_server(
             path = book.files / folder / name
             try:
                 async with asyncio.timeout(READ_SECONDS):
-                    text = await asyncio.to_thread(text_of, path)
+                    text = await asyncio.to_thread(_text_in, path)
                 why, summary = "", truncate(" ".join(text.split()), 240)
             except (Refused, TimeoutError) as exc:
                 why = str(exc) or "reading it took too long"
@@ -306,3 +297,8 @@ def build_server(
             return await workers.cancel(run_id)
 
     return server
+
+
+def _text_in(path: Path) -> str:
+    with path.open("rb") as source:
+        return text_of(source, path.name, BODY_LIMIT)

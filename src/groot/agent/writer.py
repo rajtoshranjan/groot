@@ -124,4 +124,6 @@ class ToolWriter:
             system=self._system, prompt=json.dumps(asked, ensure_ascii=False), schema=SCHEMA
         )
         ms = (time.monotonic() - started) * 1000
-        return Written(result.data, model.name, model.model, result.usage, ms)
+        by = result.stand_in
+        name, version = (by.provider, by.model) if by else (model.main.name, model.main.model)
+        return Written(result.data, name, version, result.usage, ms)

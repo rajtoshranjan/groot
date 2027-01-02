@@ -312,6 +312,8 @@ struct Card<Content: View>: View {
 /// A text field on the window's own background, ringed in the accent while typing;
 /// one that can't be changed sits on the quiet fill instead.
 private struct FieldChrome: ViewModifier {
+    /// How high it is: one line, unless more is written in it.
+    var height: CGFloat = 28
     @FocusState private var focused: Bool
     @Environment(\.isEnabled) private var isEnabled
 
@@ -321,7 +323,7 @@ private struct FieldChrome: ViewModifier {
             .font(Typeface.body)
             .focused($focused)
             .padding(.horizontal, 9)
-            .frame(height: TextSize.scaled(28))
+            .frame(height: TextSize.scaled(height))
             .background(
                 RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous)
                     .fill(isEnabled ? Color(nsColor: .controlBackgroundColor) : Palette.wash)
@@ -330,6 +332,21 @@ private struct FieldChrome: ViewModifier {
                 RoundedRectangle(cornerRadius: Metrics.fieldRadius, style: .continuous)
                     .strokeBorder(focused ? Palette.accent : Palette.edge, lineWidth: focused ? 1.5 : 1)
             )
+    }
+}
+
+/// A field for more than a line, such as steps: Return starts the next one.
+struct LongField: View {
+    @Binding var text: String
+    private static let height: CGFloat = 200
+
+    var body: some View {
+        TextEditor(text: $text)
+            .scrollContentBackground(.hidden)
+            // Its text starts where that of a field does.
+            .padding(.horizontal, -5)
+            .padding(.vertical, 8)
+            .modifier(FieldChrome(height: Self.height))
     }
 }
 

@@ -20,7 +20,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, ClassVar, Literal
 
 from groot.config import Settings
-from groot.errors import LLMError, ToolError
+from groot.errors import LLMError, ModelUnavailable, ToolError
 from groot.llm.base import StructuredModel, StructuredResult, Usage
 
 Agent = Literal["claude", "codex"]
@@ -190,7 +190,7 @@ class AgentCLI(StructuredModel):
             async with running(args, {SCHEMA_FILE: shape}) as process:
                 output = await exchange(process, prompt.encode(), REPLY_BYTES)
         except (ToolError, OSError) as exc:
-            raise LLMError(
+            raise ModelUnavailable(
                 f"{self.label} could not do it. Check that it is installed, signed in and "
                 f"within its usage limit, and that it offers {self.model}."
             ) from exc

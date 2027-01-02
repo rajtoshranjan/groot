@@ -580,6 +580,31 @@ async def test_deleted_words_are_gone_from_every_disk(tmp_path: Path) -> None:
         assert words_on_disk(pi, b"zanzibar", b"timbuktu") == []
 
 
+async def test_deleted_words_go_also_when_something_was_reading_them(tmp_path: Path) -> None:
+    async with homes(tmp_path, "mac", "pi") as (mac, pi):
+        # Arrange
+        mac.journal.add(NOW, "Is it timbuktu?", "Yes.", tainted=False)
+        await until(lambda: bool(pi.journal.search("timbuktu")))
+        readers = [
+            sqlite3.connect(home.settings.journal_path, isolation_level=None) for home in (mac, pi)
+        ]
+        for reader in readers:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM sqlite_master").fetchall()
+        mac.journal.clear()
+        await until(lambda: not pi.journal.since(NOW))
+        kept = [bool(words_on_disk(home, b"timbuktu")) for home in (mac, pi)]
+
+        # Act
+        for reader in readers:
+            reader.close()
+        await until(lambda: words_on_disk(mac, b"timbuktu") == [])
+        await until(lambda: words_on_disk(pi, b"timbuktu") == [])
+
+    # Assert
+    assert kept == [True, True]
+
+
 def words_on_disk(home: Home, *words: bytes) -> list[str]:
     """The files of the notebook and the journal that still hold one of them."""
     paths = (home.settings.workspace_path, home.settings.journal_path)

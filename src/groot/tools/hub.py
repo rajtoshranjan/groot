@@ -28,10 +28,17 @@ from mcp.types import ImageContent, TextContent
 
 from groot.domain.permissions import PermissionLevel
 from groot.domain.signins import Renewals
-from groot.errors import AuthError, ConfigError, ToolError
+from groot.errors import AuthError, ConfigError, SignInElsewhere, ToolError
 from groot.llm.base import ImageInput, ToolSpec
 from groot.tools import oauth
-from groot.tools.connect import ClientTarget, LocalServerFactory, client_target, open_client, reason
+from groot.tools.connect import (
+    ClientTarget,
+    LocalServerFactory,
+    client_target,
+    open_client,
+    reason,
+    root_cause,
+)
 from groot.tools.elsewhere import Elsewhere
 from groot.tools.known import KnownTool, KnownTools
 from groot.tools.link import Link
@@ -146,6 +153,8 @@ class ToolHub:
         self._stack = AsyncExitStack()
         # Server or tool name to why it was skipped: only servers you added.
         self.problems: dict[str, str] = {}
+        # Servers skipped only because another device renews their sign-in, which wasn't there.
+        self.signs_in_later: list[ServerSpec] = []
         # Servers whose tools another device runs, to why they don't run here.
         self.away: dict[str, str] = {}
         # Who takes calls to them. Without it they fail, saying so.
@@ -183,6 +192,7 @@ class ToolHub:
             for spec, target in self._servers:
                 if spec.behind is not None:
                     raise ConfigError(f"{spec.name!r} is reached only by {spec.behind!r}")
+                self._renew_for_others(spec)
                 if spec.only_on and spec.only_on != self._here:
                     self._list_away(spec, "it runs on another of your devices")
                     continue
@@ -227,6 +237,8 @@ class ToolHub:
         except Exception as exc:
             await link.close()
             self._tools = {n: t for n, t in self._tools.items() if t.server.name != spec.name}
+            if isinstance(root_cause(exc.__cause__ or exc), SignInElsewhere):
+                self.signs_in_later.append(spec)
             if not self._list_away(spec, reason(exc)):
                 self.problems[spec.name] = reason(exc)
             return
@@ -253,11 +265,18 @@ class ToolHub:
             if self._google is None:
                 raise AuthError(f"no Google sign-in for {spec.name}")
             return self._google(spec)
-        if self._auth_dir is None or not oauth.signed_in(self._auth_dir, spec):
-            raise AuthError(f"not signed in to {spec.name}: sign in from Settings → MCP Servers")
-        if self._renewals is None:
-            return oauth.provider(spec, self._auth_dir)
-        return oauth.shared(spec, self._auth_dir, self._renewals)
+        folder = oauth.used_dir(self._auth_dir, spec) if self._auth_dir else None
+        if folder is None or not oauth.signed_in(folder, spec):
+            raise AuthError(f"not signed in to {spec.name}: sign in {oauth.LOGIN_AT}")
+        if self._renewals is None or folder != self._auth_dir:
+            return oauth.provider(spec, folder)
+        return oauth.shared(spec, folder, self._renewals)
+
+    def _renew_for_others(self, spec: ServerSpec) -> None:
+        """This device may be the one that renews a sign-in, also for a server it doesn't use
+        itself: one that runs only on another device, or that it has a sign-in of its own to."""
+        if spec.auth == "oauth" and spec.url and self._auth_dir and self._renewals:
+            oauth.shared(spec, self._auth_dir, self._renewals)
 
     async def __aexit__(
         self,
@@ -429,6 +448,12 @@ class ToolHub:
         if self.elsewhere is None:
             return f"{tool.server.name} doesn't run on this device"
         return self.elsewhere.missing(tool)
+
+    def comes_back(self, name: str) -> bool:
+        """Whether that tool can't run now, and can once another device is there again."""
+        tool = self.lookup(name)
+        there = self.elsewhere
+        return tool is not None and tool.away and there is not None and there.comes_back(tool)
 
     async def _call_away(
         self, tool: RegisteredTool, arguments: dict[str, object], *, whole: bool, confirmed: str

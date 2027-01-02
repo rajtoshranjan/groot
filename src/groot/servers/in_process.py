@@ -28,7 +28,8 @@ def in_process(settings: Settings, stack: ExitStack) -> LocalServerFactory:
 # Only shipped servers whose tools and descriptions are independent of settings.
 # Rules and workspace, for example, decide what to offer on this device.
 _FIXED = frozenset(
-    f"groot.servers.{name}" for name in ("computer", "desk", "memory", "recall", "todos", "toolbox")
+    f"groot.servers.{name}"
+    for name in ("computer", "desk", "memory", "pages", "recall", "skills", "todos", "toolbox")
 )
 _CATALOG = TypeAdapter(dict[str, tuple[KnownTool, ...]])
 

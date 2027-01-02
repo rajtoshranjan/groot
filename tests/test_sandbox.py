@@ -114,12 +114,12 @@ async def test_a_run_that_waits_too_long_is_given_up_with_its_calls(tmp_path: Pa
             ended.append("cancelled")
             raise
 
-    # Act
-    async with Sandbox(tmp_path, total_seconds=0.3) as box:
+    # Act: long enough for the process to start on a busy machine.
+    async with Sandbox(tmp_path, total_seconds=2) as box:
         done = await box.run("await slow()", {"slow": slow})
 
     # Assert
-    assert "longer than 0.3 seconds" in (done.error or "")
+    assert "longer than 2 seconds" in (done.error or "")
     assert ended == ["cancelled"]
 
 

@@ -19,6 +19,7 @@ def create(settings: Settings, stack: ExitStack) -> MCPServer:
         holds=sources.holds,
         events=sources.events,
         sender=sources.sender,
+        whole_mail=settings.mail_read_enabled,
     )
 
 

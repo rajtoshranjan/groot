@@ -179,8 +179,8 @@ class Follower:
     def heard(self, device: str, hello: Hello) -> None:
         """A device was in touch just now: every few seconds while it is there."""
 
-    def caught_up(self, device: str) -> None:
-        """All that a device has is here now."""
+    def caught_up(self, device: str, since: datetime) -> None:
+        """All that a device had when it was asked, at `since`, is here now."""
 
     def signed_in(self, kind: str) -> None:
         """The user signed in to one of their accounts on this device: the one renewed by

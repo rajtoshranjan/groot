@@ -12,7 +12,7 @@ from typing import Any
 
 from groot.agent.loop import AgentLoop
 from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
-from groot.core.actions import Follow
+from groot.core.actions import Follow, waiting_line
 from groot.domain.made import TOOLBOX
 from groot.domain.text import truncate
 from groot.errors import ToolError
@@ -108,7 +108,7 @@ def after_confirming(agent: AgentLoop) -> dict[str, Follow]:
         if ran.outcome.is_error:
             return f"Saved {name}, but its first run failed. Ask Groot to fix it.\n{result}"
         if run.proposals:
-            result += f"\n{len(run.proposals)} change(s) wait for your yes: see Actions."
+            result += f"\n{waiting_line(len(run.proposals))}"
         return result
 
     async def told(action: PendingAction, said: str, now: datetime) -> str:

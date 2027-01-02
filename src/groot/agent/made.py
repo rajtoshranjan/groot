@@ -35,6 +35,7 @@ from groot.domain.made import (
     plan_from,
 )
 from groot.domain.permissions import PermissionLevel
+from groot.domain.skills import SKILLS
 from groot.errors import ToolError
 from groot.llm.base import StructuredModel, ToolOutcome, ToolSpec
 from groot.tools.hub import SEPARATOR, RegisteredTool, ToolHub
@@ -146,11 +147,15 @@ class MadeTools:
         self._hub = hub
         self._sandbox = sandbox
         self._tz = tz
-        # Never one made tool from another, nor the toolbox's own.
+        # Never one made tool from another, nor the toolbox's own. A skill is for the model.
+        # A script opens only the websites the user approved for it, through the gate.
         self._callable = as_functions(
             tool
             for tool in hub.registered()
-            if not tool.internal and tool.permission not in HANDS_ON and tool.server.name != TOOLBOX
+            if not tool.internal
+            and tool.permission not in HANDS_ON
+            and tool.server.name not in (TOOLBOX, SKILLS)
+            and not tool.server.addresses
         )
         self._writer = ToolWriter(writer, _in_full(self._callable))
         self.index = ""

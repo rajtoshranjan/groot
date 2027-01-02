@@ -3,7 +3,7 @@
 import json
 import sqlite3
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -12,8 +12,10 @@ import pytest
 
 from groot.config import Settings
 from groot.domain.made import ToolPlan
+from groot.domain.skills import Skill
 from groot.errors import ToolError
 from groot.servers.reminders.store import ReminderStore
+from groot.servers.skills.store import SkillStore
 from groot.servers.tasks.store import NoteKind, Status, TaskStore
 from groot.servers.todos.store import TodoStore
 from groot.servers.toolbox.store import ToolboxStore
@@ -50,6 +52,7 @@ class Home:
         self.tasks = TaskStore(self.settings.tasks_path, device=name)
         self.board = BoardStore(self.settings.board_path)
         self.toolbox = ToolboxStore(self.settings.toolbox_path)
+        self.skills = SkillStore(self.settings.skills_path)
         self.notebook = Book(self.settings.workspace_path, TZ, self.settings.workspace_files)
         self.journal = Journal(self.settings.journal_path)
         TraceLog(self.settings.trace_db_path).close()
@@ -117,6 +120,95 @@ def test_every_table_is_shared_or_said_not_to_be(mac: Home) -> None:
 
     # Assert
     assert missing == set()
+
+
+def how_to(title: str, how: str = "1. Do it") -> Skill:
+    return Skill(title=title, when="When asked", how=how)
+
+
+def test_a_skill_taught_on_one_device_is_on_the_others(mac: Home, pi: Home) -> None:
+    # Arrange
+    taught = mac.skills.add(how_to("Weekly report"), NOW)
+    draft = mac.skills.add(how_to("Book a desk"), NOW, learned=True, draft=True)
+    together(mac, pi)
+
+    # Act
+    pi.skills.change(taught, how_to("Weekly report", "1. Send it"), NOW, learned=False)
+    pi.skills.keep(draft, NOW)
+    together(mac, pi)
+
+    # Assert
+    assert [(one.skill.title, one.skill.how) for one in mac.skills.kept()] == [
+        ("Book a desk", "1. Do it"),
+        ("Weekly report", "1. Send it"),
+    ]
+    assert mac.skills.kept() == pi.skills.kept()
+    assert mac.skills.drafts() == []
+
+
+def test_two_skills_of_one_title_are_both_kept(mac: Home, pi: Home) -> None:
+    # Arrange
+    mac.skills.add(how_to("Weekly report", "on the mac"), NOW)
+    pi.skills.add(how_to("weekly REPORT", "on the pi"), NOW)
+
+    # Act
+    together(mac, pi)
+
+    # Assert
+    for home in (mac, pi):
+        assert {one.skill.how for one in home.skills.kept()} == {"on the mac", "on the pi"}
+        assert len({one.skill.title.casefold() for one in home.skills.kept()}) == 2
+
+
+def test_a_draft_kept_on_two_devices_at_once_is_there_once(mac: Home, pi: Home) -> None:
+    # Arrange
+    draft = mac.skills.add(how_to("Weekly report"), NOW, learned=True, draft=True)
+    together(mac, pi)
+
+    # Act
+    mac.skills.keep(draft, NOW)
+    pi.skills.keep(draft, NOW + timedelta(minutes=1))
+    together(mac, pi)
+
+    # Assert
+    assert [one.id for one in mac.skills.kept()] == [one.id for one in pi.skills.kept()]
+    assert [one.id for one in mac.skills.kept()] == [draft.id]
+
+
+def test_what_a_skill_said_before_another_device_wrote_over_it_is_handed_back(
+    mac: Home, pi: Home
+) -> None:
+    # Arrange
+    taught = mac.skills.add(how_to("Weekly report"), NOW)
+    together(mac, pi)
+
+    # Act
+    mac.skills.change(taught, how_to("Weekly report", "as on the mac"), NOW, learned=False)
+    time.sleep(0.002)
+    pi.skills.change(taught, how_to("Weekly report", "as on the pi"), NOW, learned=False)
+    found = together(mac, pi)
+
+    # Assert
+    assert mac.skills.kept() == pi.skills.kept()
+    assert mac.skills.kept()[0].skill.how == "as on the pi"
+    assert [(lost.column, lost.value) for lost in found.lost] == [("how", "as on the mac")]
+
+
+def test_what_grew_old_goes_on_each_device_by_itself(mac: Home, pi: Home) -> None:
+    # Arrange
+    taught = mac.skills.add(how_to("Weekly report"), NOW)
+    mac.skills.mark_deleted(taught.id, NOW)
+    mac.skills.add(how_to("Book a desk"), NOW, learned=True, draft=True)
+    together(mac, pi)
+
+    # Act
+    purged = mac.skills.purge(NOW + timedelta(days=31))
+    together(mac, pi)
+
+    # Assert
+    assert purged == 2
+    assert (mac.skills.deleted(), mac.skills.drafts()) == ([], [])
+    assert (len(pi.skills.deleted()), len(pi.skills.drafts())) == (1, 1)
 
 
 def test_todos_reminders_tasks_and_cards_are_on_both(mac: Home, pi: Home) -> None:

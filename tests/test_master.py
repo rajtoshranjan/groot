@@ -58,7 +58,7 @@ class Box:
     async def _catch_up(self) -> None:
         self.caught_up += 1
         for other in self.devices.live():
-            self.master.caught_up(other.id)
+            self.master.caught_up(other.id, self.network.now)
 
 
 async def go(boxes: Sequence[Box], seconds: float, *, every: float = 5.0) -> None:
@@ -552,12 +552,12 @@ async def test_one_that_missed_it_all_learns_nothing_from_another_that_did(tmp_p
 
         # Act
         await go(boxes, 30)
-        pi.master.caught_up(await boxes[0].devices.id())
+        pi.master.caught_up(await boxes[0].devices.id(), boxes[0].network.now)
         led, renewed = leading(boxes), pi.master.may_renew("chatgpt")
         waited_for = pi.master.waits_for()
         await wakes(office)
         await go(boxes, 20)
-        pi.master.caught_up(await office.devices.id())
+        pi.master.caught_up(await office.devices.id(), boxes[0].network.now)
 
         # Assert
         assert (led, renewed) == (["pi"], False)
@@ -609,12 +609,60 @@ async def test_a_master_that_was_replaced_needs_the_data_of_the_one_that_did(
         await wakes(pi)
         await mac.devices.ask_around()
         after_a_hello = mac.master.may_renew("chatgpt")
-        mac.master.caught_up(await pi.devices.id())
+        mac.master.caught_up(await pi.devices.id(), boxes[0].network.now)
 
         # Assert
         assert led == ["mac"]
         assert not after_a_hello
         assert mac.master.may_renew("chatgpt")
+
+
+async def test_what_was_asked_for_before_a_sleep_says_nothing_of_afterwards(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Arrange: the mac sleeps while it takes in what the pi sent.
+        mac, pi = boxes
+        asked = mac.network.now
+        await sleeps(pi)
+        mac.network.later(hours=8)
+        await go(boxes, 60)
+        led = leading(boxes)
+
+        # Act
+        mac.master.caught_up(await pi.devices.id(), asked)
+        after_the_old = mac.master.may_renew("chatgpt")
+        mac.master.caught_up(await pi.devices.id(), mac.network.now)
+
+        # Assert
+        assert led == ["mac"]
+        assert not after_the_old
+        assert mac.master.may_renew("chatgpt")
+
+
+async def test_one_that_sleeps_while_it_catches_up_asks_again(tmp_path: Path) -> None:
+    async with group(tmp_path, "mac", "pi") as boxes:
+        # Arrange: it is put away half way, and the pi is gone when it wakes.
+        mac, pi = boxes
+        going, done = asyncio.Event(), asyncio.Event()
+
+        async def takes_long() -> None:
+            going.set()
+            await done.wait()
+
+        await mac.master.close()
+        mac.devices.followers.remove(mac.master)
+        mac.master = mac.new_master(catch_up=takes_long)
+        await mac.master.start()
+        await going.wait()
+
+        # Act
+        await sleeps(pi)
+        mac.network.later(hours=8)
+        done.set()
+        await go(boxes, 60)
+
+        # Assert
+        assert leading(boxes) == ["mac"]
+        assert not mac.master.may_renew("chatgpt")
 
 
 async def test_those_that_are_left_have_the_newest_there_is(tmp_path: Path) -> None:
@@ -626,7 +674,7 @@ async def test_those_that_are_left_have_the_newest_there_is(tmp_path: Path) -> N
 
         # Act
         await pi.devices.remove(await office.devices.id())
-        pi.master.caught_up(await mac.devices.id())
+        pi.master.caught_up(await mac.devices.id(), boxes[0].network.now)
 
         # Assert
         assert pi.master.may_renew("chatgpt")
@@ -665,7 +713,7 @@ async def test_a_new_sign_in_is_known_to_be_the_newest_where_it_goes(tmp_path: P
         # Act
         pi.master.signed_in("chatgpt")
         await go(boxes, 20)
-        mac.master.caught_up(await pi.devices.id())
+        mac.master.caught_up(await pi.devices.id(), boxes[0].network.now)
 
         # Assert
         assert leading(boxes) == ["mac"]
@@ -783,3 +831,29 @@ async def test_what_only_one_may_do_stops_when_another_takes_the_role(tmp_path: 
         for task in doing:
             task.cancel()
         await asyncio.gather(*doing, return_exceptions=True)
+
+
+async def test_a_master_leads_though_one_it_catches_up_with_goes_away(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange: the phone said hello and was put away before it had answered more.
+    async with group(tmp_path, "pi", "phone", never=["phone"]) as (pi, phone):
+        await go([pi, phone], 60)
+        hung = asyncio.Event()
+
+        async def never_done() -> None:
+            hung.set()
+            await asyncio.Event().wait()
+
+        master = pi.new_master(catch_up=never_done)
+
+        # Act
+        monkeypatch.setattr("groot.core.master.CATCH_UP_SECONDS", 0.01)
+        await master.start()
+        await hung.wait()
+        await asyncio.sleep(0.05)
+        leads = master.leads()
+        await master.close()
+
+        # Assert
+        assert leads

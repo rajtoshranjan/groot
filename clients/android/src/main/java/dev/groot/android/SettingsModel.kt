@@ -22,7 +22,7 @@ class Setting(sent: JSONObject) {
     val kind = sent.text("kind")
     /** Shown when any of these settings has one of these values. */
     private val conditions = sent.optJSONObject("when")?.let { all -> all.keys().asSequence().associateWith(all::texts) }.orEmpty()
-    /** The model provider it is for: shown only while that one is chosen. */
+    /** The model provider it is for: shown only while that one is in use. */
     private val provider = sent.textOrNull("provider")
     val note = sent.text("note")
     val value = words(sent.opt("value"))
@@ -41,7 +41,9 @@ class Setting(sent: JSONObject) {
     val isOnlyHere = sent.optBoolean("only_here")
 
     val initial get() = if (kind == "secret") "" else value
-    val isTyped get() = kind !in setOf("bool", "choice", "multiselect")
+    val isTyped get() = kind !in setOf("bool", "choice", "multiselect", "list")
+    /** The values of one that holds several. */
+    val items get() = value.split(",").map(String::trim).filter { it.isNotEmpty() }
 
     /** `google_client_id` in Google is "Client ID": the group's own name is dropped, and the
      * short forms are spelled out. */
@@ -64,10 +66,9 @@ class Setting(sent: JSONObject) {
 
     fun label(choice: String) = labels?.textOrNull(choice) ?: choice
 
-    fun isVisible(all: List<Setting>): Boolean {
-        fun value(name: String) = all.firstOrNull { it.name == name }?.value
-        if (provider != null && provider != value("llm_provider")) return false
-        return conditions.isEmpty() || conditions.any { (name, allowed) -> value(name) in allowed }
+    fun isVisible(catalog: Catalog): Boolean {
+        if (provider != null && provider !in catalog.providers) return false
+        return conditions.isEmpty() || conditions.any { (name, allowed) -> catalog[name]?.value in allowed }
     }
 
     fun matches(words: List<String>) =
@@ -122,6 +123,10 @@ class Catalog(sent: JSONObject) {
     /** Whether the user's devices share their settings. */
     val isShared = sent.optBoolean("shared")
     val isSignedInToChatGPT = sent.optBoolean("chatgpt_signed_in")
+    /** Why that may stop working here, while it is the other devices that renew it. */
+    val chatGPTBorrowed = sent.text("chatgpt_borrowed")
+    /** The model providers in use: the one that answers and the backups'. */
+    val providers = sent.texts("providers")
     val settings = sent.objects("settings").map(::Setting)
     private val quiet = sent.optJSONObject("quiet_hours") ?: JSONObject()
     val quietSummary = quiet.text("summary")
@@ -131,7 +136,7 @@ class Catalog(sent: JSONObject) {
 
     /** What a page shows, in the parts it is divided into; one without a name when it isn't. */
     fun parts(page: String): List<Pair<String, List<Setting>>> {
-        val shown = settings.filter { it.group == page && it.isVisible(settings) }
+        val shown = settings.filter { it.group == page && it.isVisible(this) }
         if (shown.none { it.section != null }) return if (shown.isEmpty()) emptyList() else listOf("" to shown)
         val parts = shown.groupBy { it.section ?: "Other" }
         return parts.toList().sortedWith(compareBy({ (name, _) -> ORDER.indexOf(name).let { if (it < 0) ORDER.size else it } }, { it.first }))
@@ -274,7 +279,8 @@ class SettingsModel(private val app: GrootApp) {
 
     fun suggestions(entry: Setting): List<String> {
         val offered = asked[entry.name].orEmpty() + entry.suggestions
-        return if (offered.isEmpty()) offered else (offered + entry.value).filter { it.isNotEmpty() }.distinct()
+        val current = if (offered.isEmpty() || entry.kind == "list") "" else entry.value
+        return (offered + current).filter { it.isNotEmpty() }.distinct()
     }
 
     /** Saves one setting (null: its default again); false if it was refused. `here`: for this
@@ -285,7 +291,7 @@ class SettingsModel(private val app: GrootApp) {
         message = "Saving ${entry.title}…"
         try {
             val command = listOf("settings", if (value == null) "unset" else "set", entry.name) + if (here) listOf("--here") else emptyList()
-            val output = Groot.run(*command.toTypedArray(), input = value.orEmpty())
+            val output = Groot.run(*command.toTypedArray(), input = value)
             if (!output.ok) {
                 fail(output.error)
                 return false

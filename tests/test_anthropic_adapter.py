@@ -285,10 +285,10 @@ async def test_without_mac_steps_nothing_is_cleared(settings: Settings) -> None:
 def fake_client(monkeypatch: pytest.MonkeyPatch, reply: httpx2.Response) -> None:
     real = anthropic.AsyncAnthropic
 
-    def build() -> anthropic.AsyncAnthropic:
+    def build(*, max_retries: int) -> anthropic.AsyncAnthropic:
         return real(
             api_key="test",
-            max_retries=0,
+            max_retries=max_retries,
             http_client=anthropic.DefaultAsyncHttpxClient(
                 transport=httpx2.MockTransport(lambda request: reply)
             ),

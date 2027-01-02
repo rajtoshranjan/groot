@@ -58,8 +58,12 @@ groot mcp login tracker     # opens the browser; waits up to 5 minutes
 groot mcp logout tracker    # forgets the sign-in
 ```
 
+With several [devices](devices.md#when-only-the-phone-is-on) the sign-in is for all of them, and one computer at a time renews it. On a phone it is
+the phone's own, so that the server works while your computers are off. `groot mcp login tracker --here` gives
+a computer one of its own too.
+
 Groot registers itself with the server's sign-in service the first time, then
-keeps the tokens owner-only in `~/.groot/mcp-auth/<name>.json`, refreshing them
+keeps the tokens owner-only in `~/.groot/mcp-auth/<name>.json` (a device's own in `mcp-auth/this-device/`), refreshing them
 when they expire. They are never listed or logged, and removing the server
 or changing its address deletes them, so you sign in again at the new one. A server that isn't signed in, or whose sign-in has run out for
 good, is skipped with a note to sign in from Settings: the service never opens
@@ -68,7 +72,7 @@ your browser by itself. The browser's answer comes back to
 
 ## Web search
 
-Groot can't look anything up on the web by itself. The **Web search** preset
+Groot can read [a page whose address it has](web-pages.md), but not search for one. The **Web search** preset
 adds Exa's hosted search, which needs no key for everyday use:
 
 ```sh
@@ -79,9 +83,10 @@ groot mcp level web web_search_exa read         # searches at once, without aski
 - **Your search words go to Exa**, written by the model from your question.
   Leave the tool on **Asks me first** if you want to see each search before it is made.
 - What it finds is other people's text, like every result from a server you add.
+- Groot opens the results that matter itself, and says so first if an address is one that no result held.
 - `?tools=web_search_exa` leaves out Exa's other tool, which opens any web
-  address. A page or a mail could trick the model into opening an address with
-  something private written in it.
+  address without that check. A page or a mail could trick the model into opening an
+  address with something private written in it.
 
 ## In the morning briefing
 
@@ -118,6 +123,10 @@ tool is given (`groot mcp tools NAME` lists the tools). Up to 5 for each server.
 | If it fails to start | the service doesn't start | skipped and logged; everything else works |
 | Remove | turn off only | remove or turn off |
 
+A server you add can't have the name of one of Groot's own. When an update brings one by a name you
+already use, yours goes on as `my_<name>`, with its settings and levels. Sign in to it once more if it
+signs in through the browser.
+
 Long results are cut at 20,000 characters and tool descriptions at 1,000, so
 one chatty server can't crowd out the rest.
 
@@ -129,7 +138,7 @@ you chose hold there too: a tool that asks first still asks. See
 
 ## On several devices
 
-A server you add is on all [your devices](devices.md), with its levels, its values and its sign-in. Each runs it for itself.
+A server you add is on all [your devices](devices.md), with its levels, its values and its sign-in (but for a phone's own). Each runs it for itself.
 Where its program isn't installed, or doesn't start, the calls go to a device where it works, and you notice nothing.
 
 For a server that reads one machine's files or apps, choose **Runs on: This Mac only** on its card, or:

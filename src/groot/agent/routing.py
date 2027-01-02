@@ -11,8 +11,10 @@ import re
 from enum import StrEnum
 
 from groot.agent.instant import installed_app, is_browser, phrase
+from groot.domain.addresses import found_in
 from groot.domain.intent import SITES, normal
 from groot.domain.made import MAKE_TOOL, RUN_MADE_TOOL, TOOLBOX
+from groot.domain.skills import SKILLS
 from groot.llm.base import ToolSpec
 from groot.tools.hub import SEPARATOR
 
@@ -65,6 +67,9 @@ def scope_for(question: str, *, can_control: bool, previous: Scope | None = None
     words = normal(phrase(question))
     if can_control and (_MAC.search(words) or _names_app(words)):
         return Scope.ALL
+    if found_in(question):
+        # Only with every tool can what is there be read.
+        return Scope.ALL
     matches = {
         scope
         for pattern, scope in ((_PERSONAL, Scope.PERSONAL), (_WORK, Scope.WORK))
@@ -89,6 +94,8 @@ def selected(tools: list[ToolSpec], scope: Scope) -> list[ToolSpec]:
     servers = {"memory", "recall", "desk", "rules", "reminders", "todos", "whiteboard"}
     # A made tool may be about anything.
     servers.update((TOOLBOX, MAKE_TOOL, RUN_MADE_TOOL))
+    # So may a skill.
+    servers.add(SKILLS)
     if scope == Scope.WORK:
-        servers.update(("workspace", "tasks"))
+        servers.update(("workspace", "tasks", "pages"))
     return [t for t in tools if t.name.partition(SEPARATOR)[0] in servers]

@@ -135,12 +135,12 @@ private fun Page(section: Section, model: SettingsModel, catalog: Catalog, openB
         }
         else -> {
             SettingCards(section, model, catalog)
-            if (section.title == "Model" && catalog["llm_provider"]?.value == "chatgpt") Card {
+            if (section.title == "Model" && "chatgpt" in catalog.providers) Card {
                 Column(Modifier.padding(14.dp), Arrangement.spacedBy(6.dp)) {
                     SignInRow(
                         "ChatGPT", catalog.isSignedInToChatGPT, model.signIn.isWaiting, model::signInWithChatGPT,
-                        model::cancelSignIn, model::signOutOfChatGPT)
-                    Detail("This sign-in stays on this phone. Your other devices keep their own.")
+                        model::cancelSignIn, model::signOutOfChatGPT, catalog.chatGPTBorrowed)
+                    if (catalog.chatGPTBorrowed.isEmpty()) Detail("This sign-in stays on this phone. Your other devices keep their own.")
                 }
             }
         }
@@ -184,7 +184,7 @@ private fun SettingCard(local: List<LocalSetting>, entries: List<Setting>, model
 /** Every setting, and every page, that has all the words searched for. */
 @Composable
 private fun Results(words: List<String>, model: SettingsModel, catalog: Catalog) {
-    val found = catalog.settings.filter { it.isVisible(catalog.settings) && it.matches(words) }.groupBy { it.group }
+    val found = catalog.settings.filter { it.isVisible(catalog) && it.matches(words) }.groupBy { it.group }
     val local = LocalSetting.entries.filter { it.matches(words) }.groupBy { it.page }
     val sections = Section.all(catalog).filter {
         it.title in found || it.title in local || Search.matches(words, listOf(it.title, it.about))
@@ -253,7 +253,8 @@ private fun SettingRow(entry: Setting, model: SettingsModel, isShared: Boolean) 
     val trailing: (@Composable () -> Unit)? = when {
         entry.isTyped && draft != entry.initial -> ({ IconButton(Icons.check, "Save", filled = true, onClick = ::commit) })
         entry.isChanged && isEnabled -> ({
-            val help = if (entry.isOnlyHere) "Same as on your other devices" else if (entry.kind == "secret") "Clear the saved value" else "Restore ${entry.usual}"
+            val usual = if (entry.kind == "secret") "" else entry.usual.orEmpty()
+            val help = if (entry.isOnlyHere) "Same as on your other devices" else if (usual.isEmpty()) "Clear the saved value" else "Restore $usual"
             IconButton(Icons.undo, help) { save(null) }
         })
         else -> null
@@ -296,6 +297,10 @@ private fun SettingRow(entry: Setting, model: SettingsModel, isShared: Boolean) 
                         choose(now.joinToString(",").ifEmpty { entry.usual.orEmpty() })
                     }
                 })
+                "list" -> ({
+                    OrderedList(entry, model.suggestions(entry), isEnabled) { choose(it.joinToString(", ")) }
+                    trailing?.invoke()
+                })
                 "choice" -> ({
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Picker(entry.choices.map { it to entry.label(it) }, draft, entry.title, isEnabled, ::choose)
@@ -321,6 +326,23 @@ private fun SettingRow(entry: Setting, model: SettingsModel, isShared: Boolean) 
             modifier = if (menu.isEmpty()) Modifier else Modifier.combinedClickable(
                 remember { MutableInteractionSource() }, null, onLongClickLabel = menu[0].title, onLongClick = open, onClick = {}),
         )
+    }
+}
+
+/** Several values whose order counts, such as the backup models: the first is tried first. */
+@Composable
+private fun OrderedList(entry: Setting, offered: List<String>, isEnabled: Boolean, change: (List<String>) -> Unit) {
+    val items = entry.items
+    for ((place, item) in items.withIndex()) Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(entry.label(item), Modifier.weight(1f), style = Typeface.body)
+        if (place > 0) IconButton(Icons.up, "Move ${entry.label(item)} up", enabled = isEnabled) {
+            change(items.toMutableList().apply { add(place - 1, removeAt(place)) })
+        }
+        IconButton(Icons.close, "Remove ${entry.label(item)}", enabled = isEnabled) { change(items - item) }
+    }
+    val others = offered - items.toSet()
+    if (others.isNotEmpty()) GrootMenu(others.map { MenuItem(entry.label(it)) { change(items + it) } }) { open ->
+        GrootButton("Add", enabled = isEnabled, icon = Icons.plus, onClick = open)
     }
 }
 
@@ -465,21 +487,25 @@ private fun QuietHours(catalog: Catalog) = Column(verticalArrangement = Arrangem
 @Composable
 fun SignInRow(
     account: String, isSignedIn: Boolean, isWaiting: Boolean, signIn: () -> Unit, cancel: () -> Unit, signOut: (() -> Unit)? = null,
+    /** Why it may stop working here, when other devices renew it: a sign-in of its own is offered. */
+    borrowed: String = "",
 ) = Column {
     val palette = Palette.current
+    val isOwn = isSignedIn && borrowed.isEmpty()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(if (isSignedIn) palette.accent else palette.problem))
         Detail(
-            if (isSignedIn) "Signed in to $account" else "Not signed in",
+            if (isOwn) "Signed in to $account" else if (isSignedIn) "Signed in to $account by your other devices" else "Not signed in",
             color = if (isSignedIn) palette.secondary else palette.problem)
     }
+    if (isSignedIn && !isOwn) Detail(borrowed)
     Buttons {
         if (isWaiting) GrootButton("Cancel Sign-In", onClick = cancel)
         else {
-            if (isSignedIn && signOut != null) GrootButton("Sign Out", onClick = signOut)
+            if (isOwn && signOut != null) GrootButton("Sign Out", onClick = signOut)
             GrootButton(
-                if (isSignedIn) "Sign In Again" else "Sign in with $account",
-                if (isSignedIn) ButtonKind.SECONDARY else ButtonKind.PRIMARY, onClick = signIn)
+                if (isOwn) "Sign In Again" else "Sign in with $account",
+                if (isOwn) ButtonKind.SECONDARY else ButtonKind.PRIMARY, onClick = signIn)
         }
     }
 }

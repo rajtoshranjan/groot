@@ -1,6 +1,6 @@
 // The board's look: a sheet of glass with a faint dot grid, and on it either the
 // cards Groot drew or one of the things to look through (BoardToday, BoardNotebook,
-// MadeTools and BoardActivity).
+// MadeTools with Skills, and BoardActivity).
 import SwiftUI
 
 struct BoardView: View {
@@ -90,7 +90,7 @@ struct BoardView: View {
         case .board: cards
         case .today: TodayView(model: model.today)
         case .notebook: NotebookView(model: model.notebook) { model.question = $0 }
-        case .tools: ToolsView(model: model.tools, outputs: model.activity.outputs)
+        case .tools: ToolsView(model: model.tools, skills: model.skills, outputs: model.activity.outputs)
         case .activity: ActivityView(model: model.activity)
         }
     }

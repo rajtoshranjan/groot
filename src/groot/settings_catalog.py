@@ -23,6 +23,7 @@ from pydantic.fields import FieldInfo
 from groot import envfile
 from groot.config import NOTIFY_CHANNELS, Settings, is_everywhere
 from groot.core.quiet import preview
+from groot.domain.signins import BORROWED
 from groot.errors import ConfigError, GrootError
 from groot.machine import on_android
 from groot.shared_settings import change_shared, checked, env_name
@@ -30,7 +31,7 @@ from groot.shared_settings import change_shared, checked, env_name
 if TYPE_CHECKING:
     from groot.llm.base import StructuredModel
 
-Kind = Literal["bool", "int", "float", "text", "path", "choice", "multiselect", "secret"]
+Kind = Literal["bool", "int", "float", "text", "path", "choice", "multiselect", "list", "secret"]
 
 
 def _engine_choices() -> dict[str, Callable[[], list[str]]]:
@@ -53,6 +54,13 @@ def _engine_choices() -> dict[str, Callable[[], list[str]]]:
     }
 
 
+# What each provider is called where the user chooses one.
+PROVIDER_LABELS = {
+    "anthropic": "Anthropic API",
+    "chatgpt": "ChatGPT plan",
+    "openai": "OpenAI API",
+    "openai_compatible": "Compatible server",
+}
 # Choices that work on one kind of machine only: never offered on the other.
 MAC_ONLY = {
     "voice_stt": {"apple", "apple_dictation"},
@@ -117,6 +125,7 @@ def _is_for_this_machine(entry: dict[str, Any]) -> bool:
     )
 
 
+BACKUPS_LISTED = 15
 # How long Settings waits on one provider or device list before going without it.
 SUGGESTION_TIMEOUT = 8.0
 
@@ -157,6 +166,7 @@ def _suggestions(settings: Settings) -> dict[str, list[str]]:
     if (writer := _writer(settings)) is not None:
         names = dict.fromkeys((writer.strongest, *writer.known_models))
         found["tool_writer_model"] = [name for name in names if name]
+    found["backup_models"] = _backups(settings, found)
     calendars = [c.strip() for c in settings.google_calendar_id.split(",") if c.strip()]
     found |= {
         "timezone": sorted(zone for zone in available_timezones() if "/" in zone),
@@ -177,6 +187,38 @@ def _suggestions(settings: Settings) -> dict[str, list[str]]:
     return found
 
 
+def _backups(settings: Settings, models: dict[str, list[str]]) -> list[str]:
+    """What can stand in for the model that answers: each provider with the model set for it,
+    then the others it is known to have. `models` has those by the setting that names them."""
+    from groot.llm.registry import PROVIDERS
+
+    found = []
+    for name, provider in PROVIDERS.items():
+        own = str(getattr(settings, provider.model_setting))
+        if name != settings.llm_provider:
+            # Also without a model: its settings show once it is on the list.
+            found.append(name)
+        others = [model for model in models.get(provider.model_setting, []) if model != own]
+        # Some services list a hundred: any of them can still be typed.
+        if len(others) <= BACKUPS_LISTED:
+            found += [f"{name}/{model}" for model in others]
+    return found
+
+
+def _backup_labels(settings: Settings, entries: list[str]) -> dict[str, str]:
+    """Each as "ChatGPT plan · gpt-6.2-sol"."""
+    from groot.llm.registry import named_models
+
+    labels = {}
+    for entry in entries:
+        try:
+            [(name, model)] = named_models(settings, entry)
+        except (ConfigError, ValueError):
+            continue
+        labels[entry] = f"{PROVIDER_LABELS[name]} · {model or 'no model chosen'}"
+    return labels
+
+
 def _choice_labels() -> dict[str, dict[str, str]]:
     from groot.voice.models import MLX_STT_LABELS, TTS_LABELS
 
@@ -185,10 +227,7 @@ def _choice_labels() -> dict[str, dict[str, str]]:
             "same": "The account that answers",
             "claude_code": "Claude Code",
             "codex": "Codex",
-            "anthropic": "Anthropic API",
-            "chatgpt": "ChatGPT plan",
-            "openai": "OpenAI API",
-            "openai_compatible": "Compatible server",
+            **PROVIDER_LABELS,
         },
         "notify_channel": {
             "macos": "macOS",
@@ -290,6 +329,7 @@ async def live_suggestions(settings: Settings) -> dict[str, list[str]]:
     writer = _writer(settings)
     if writer and issubclass(writer, BaseLLMProvider) and writer.model_setting in found:
         found["tool_writer_model"] = found[writer.model_setting]
+    found["backup_models"] = _backups(settings, _suggestions(settings) | found)
     return found
 
 
@@ -299,6 +339,8 @@ def env_file() -> Path:
 
 def _kind(field: FieldInfo, choices: list[str]) -> Kind:
     annotation = field.annotation
+    if isinstance(field.json_schema_extra, dict) and field.json_schema_extra.get("kind") == "list":
+        return "list"
     if choices or get_origin(annotation) is Literal:
         return "choice"
     kinds: dict[object, Kind] = {
@@ -343,10 +385,16 @@ def _restarts(name: str, scope: str) -> str:
 
 
 def catalog(settings: Settings, path: Path) -> dict[str, Any]:
+    from groot.core.signins import borrows_chatgpt
     from groot.llm.chatgpt_auth import is_signed_in, sign_in_path
+    from groot.llm.registry import providers_used
 
     suggested = _suggestions(settings)
     labels_by_name = _choice_labels()
+    backups = [entry.strip() for entry in settings.backup_models.split(",") if entry.strip()]
+    labels_by_name["backup_models"] = _backup_labels(
+        settings, [*suggested["backup_models"], *backups]
+    )
     notes = _notes(settings)
     shared_path = settings.shared_settings_path
     shared = shared_path.exists()
@@ -364,7 +412,7 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
                 "section": extra.get("section"),
                 "when": extra.get("when"),
                 "scope": scope,
-                # A model provider's own setting: shown only while it is the provider.
+                # A model provider's own setting: shown only while it is used.
                 "provider": extra.get("provider"),
                 "help": field.description or "",
                 "note": notes.get(name, ""),
@@ -390,7 +438,11 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
         "env_file": str(path),
         "shared": shared,
         "service_here": not settings.service_url,
+        # The one that answers and the backups: their own settings are shown.
+        "providers": sorted(providers_used(settings)),
         "chatgpt_signed_in": is_signed_in(sign_in_path(settings)),
+        # Why it may stop working here, as a sentence, when other devices renew it.
+        "chatgpt_borrowed": BORROWED if borrows_chatgpt(settings) else "",
         "quiet_hours": asdict(preview(settings)),
         "settings": [entry for entry in entries if _is_for_this_machine(entry)],
     }
@@ -399,6 +451,12 @@ def catalog(settings: Settings, path: Path) -> dict[str, Any]:
 def banners() -> str:
     """The `notify_channel` that shows notifications on this machine."""
     return next(choice for choice in _choices("notify_channel") if choice != "none")
+
+
+def _check_backups(path: Path, value: str) -> None:
+    from groot.llm.registry import named_models
+
+    named_models(checked(path), value)
 
 
 def change(path: Path, name: str, value: str | None, *, here: bool = False) -> Path:
@@ -414,6 +472,8 @@ def change(path: Path, name: str, value: str | None, *, here: bool = False) -> P
     chosen = {part.strip() for part in given if part is not None} - {"none"}
     if known and not chosen.issubset(known):
         raise ConfigError(f"{name} must be one of: {', '.join(known)}")
+    if name == "backup_models" and value:
+        _check_backups(path, value)
     key = env_name(name)
     if key in os.environ:
         raise ConfigError(f"{key} is set in the environment, which overrides .env")

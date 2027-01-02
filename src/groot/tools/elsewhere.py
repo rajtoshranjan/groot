@@ -25,6 +25,10 @@ class Elsewhere(Protocol):
         """Why nobody can run the tool right now. None: a device that can is there."""
         ...
 
+    def comes_back(self, tool: "RegisteredTool") -> bool:
+        """Whether a device that can run the tool is only away for now."""
+        ...
+
     async def call(
         self, tool: "RegisteredTool", arguments: dict[str, object], *, whole: bool, confirmed: str
     ) -> "CallResult":

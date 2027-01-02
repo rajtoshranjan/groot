@@ -62,9 +62,11 @@ object Icons {
     val refresh = line("M20 12 A8 8 0 1 1 17.7 6.3 M18 2.8 V6.6 H14.2")
     val undo = line("M8 5 L4 9 L8 13 M4 9 H14.5 A5 5 0 0 1 14.5 19 H8")
     val trash = line("M4 7 H20 M9 7 V4 H15 V7 M6 7 L7 20.5 H17 L18 7 M10 11 V16.5 M14 11 V16.5")
+    val edit = line("M4 20 L5 15.5 L15.8 4.7 A1.9 1.9 0 0 1 18.5 4.7 L19.3 5.5 A1.9 1.9 0 0 1 19.3 8.2 L8.5 19 Z M13.8 6.7 L17.3 10.2")
     val back = line("M15 5 L8 12 L15 19")
     val forward = line("M9 5 L16 12 L9 19")
     val down = line("M5 9 L12 16 L19 9")
+    val up = line("M5 15 L12 8 L19 15")
     val choose = line("M7.5 9.5 L12 5 L16.5 9.5 M7.5 14.5 L12 19 L16.5 14.5")
 
     val chart = line("M4 20 H20 M7 16.5 V11 M12 16.5 V5 M17 16.5 V8.5", width = 2.2f)
@@ -80,6 +82,7 @@ object Icons {
     val paused = shape(DISC + "M8.8 8 H11 V16 H8.8 Z M13 8 H15.2 V16 H13 Z")
     val stopped = line("M12 3.5 A8.5 8.5 0 1 0 12.01 3.5 Z M9.5 9.5 H14.5 V14.5 H9.5 Z")
     val blocked = line("M12 3.5 A8.5 8.5 0 1 0 12.01 3.5 Z M12 7.5 V13 M12 16.3 V16.4")
+    val waiting = line("M6.5 3.5 H17.5 M6.5 20.5 H17.5 M8 3.5 V7 C8 9.5 12 10.5 12 12 C12 10.5 16 9.5 16 7 V3.5 M8 20.5 V17 C8 14.5 12 13.5 12 12 C12 13.5 16 14.5 16 17 V20.5")
     val warning = line("M12 4 L21 19.5 H3 Z M12 10 V14 M12 16.7 V16.8")
     val working = line("M4 12 A8 8 0 0 1 17.7 6.3 M20 12 A8 8 0 0 1 6.3 17.7 M18 2.8 V6.6 H14.2 M6 21.2 V17.4 H9.8")
     val live = line("M12 11.9 V12.1 M8.7 8.5 A5 5 0 0 0 8.7 15.5 M15.3 8.5 A5 5 0 0 1 15.3 15.5 M5.8 5.5 A9.2 9.2 0 0 0 5.8 18.5 M18.2 5.5 A9.2 9.2 0 0 1 18.2 18.5")
@@ -98,6 +101,7 @@ object Icons {
     val hidden = line("M3 12 C6 7.5 9 5.8 12 5.8 C15 5.8 18 7.5 21 12 C18 16.5 15 18.2 12 18.2 C9 18.2 6 16.5 3 12 Z M12 9.5 A2.5 2.5 0 1 0 12.01 9.5 Z M4 4 L20 20")
     val person = line("M12 4 A4 4 0 1 0 12.01 4 Z M4.5 20.5 A7.5 7.5 0 0 1 19.5 20.5")
     val document = line("M6 3.5 H14 L19 8.5 V20.5 H6 Z M14 3.5 V8.5 H19 M9 13 H16 M9 16.8 H14")
+    val skill = line("M12 6.5 C10 4.8 7 4.5 3.5 5 V18.5 C7 18 10 18.3 12 20 C14 18.3 17 18 20.5 18.5 V5 C17 4.5 14 4.8 12 6.5 Z M12 6.5 V20")
     val folder = line("M3.5 6 H9.5 L11.5 8.5 H20.5 V19 H3.5 Z")
 
     private const val DISC = "M12 3 A9 9 0 1 0 12.01 3 Z "

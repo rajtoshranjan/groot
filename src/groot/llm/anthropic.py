@@ -11,8 +11,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
 
 from groot.config import Effort, Settings
-from groot.errors import LLMError
+from groot.errors import LLMError, ModelUnavailable
 from groot.llm.base import (
+    NO_WORDS,
     SCREENSHOT_LIMIT,
     SCREENSHOTS_KEPT,
     BaseLLMProvider,
@@ -26,12 +27,15 @@ from groot.llm.base import (
     ToolOutcome,
     ToolSpec,
     Usage,
+    retries,
+    status_error,
     without_pictures,
 )
 
 if TYPE_CHECKING:
     import anthropic
     from anthropic.types.beta import (
+        BetaContentBlockParam,
         BetaContextManagementConfigParam,
         BetaImageBlockParam,
         BetaMessage,
@@ -62,6 +66,10 @@ _STOP_REASONS = {
 }
 
 
+# How an account says that it may spend no more: as a wrong request, and by nothing else than
+# how its words begin. https://platform.claude.com/docs/en/api/rate-limits
+_SPENT = ("Your credit balance is too low", "You have reached your specified ")
+
 _loaded = False
 
 
@@ -81,20 +89,29 @@ def mapped_errors() -> Iterator[None]:
     try:
         yield
     except anthropic.AuthenticationError as exc:
-        raise LLMError("Anthropic rejected the credentials; run `ant auth login`.") from exc
-    except anthropic.RateLimitError as exc:
-        raise LLMError("Anthropic rate limit reached; try again shortly.") from exc
+        told = "Anthropic rejected the credentials; run `ant auth login`."
+        raise ModelUnavailable(told) from exc
     except anthropic.APIStatusError as exc:
-        raise LLMError(f"Anthropic API error {exc.status_code}: {exc.message}") from exc
+        limited = isinstance(exc, anthropic.RateLimitError) and exc.error_code is None
+        told = (
+            "Anthropic rate limit reached; try again shortly."
+            if limited
+            else f"Anthropic API error {exc.status_code}: {exc.message}"
+        )
+        if exc.status_code == 400 and (exc.api_message or "").startswith(_SPENT):
+            raise ModelUnavailable(told) from exc
+        raise status_error(told, exc.status_code, exc.response.headers) from exc
     except anthropic.APIConnectionError as exc:
-        raise LLMError("Could not reach the Anthropic API.") from exc
+        again = not isinstance(exc, anthropic.APITimeoutError)
+        told = "Could not reach the Anthropic API."
+        raise ModelUnavailable(told, passing=True, again=again) from exc
     except anthropic.CredentialsError as exc:
-        raise LLMError(f"Anthropic credentials are unusable: {exc}") from exc
+        raise ModelUnavailable(f"Anthropic credentials are unusable: {exc}") from exc
     except TypeError as exc:
         # The SDK signals "no credentials configured" with a TypeError.
         if "authentication method" not in str(exc):
             raise
-        raise LLMError(
+        raise ModelUnavailable(
             "No Anthropic credentials found; run `ant auth login` or set ANTHROPIC_API_KEY."
         ) from exc
 
@@ -105,8 +122,8 @@ def _client(settings: Settings) -> anthropic.AsyncAnthropic:
     kept = settings.anthropic_api_key.get_secret_value()
     if not kept or "ANTHROPIC_API_KEY" in os.environ:
         # The SDK looks for credentials itself.
-        return anthropic.AsyncAnthropic()
-    return anthropic.AsyncAnthropic(api_key=kept)
+        return anthropic.AsyncAnthropic(max_retries=retries(settings))
+    return anthropic.AsyncAnthropic(api_key=kept, max_retries=retries(settings))
 
 
 class AnthropicProvider(BaseLLMProvider):
@@ -251,6 +268,15 @@ class AnthropicSession(LLMSession):
         # Append the reply unchanged: thinking blocks must be replayed as-is.
         self._messages.append({"role": "assistant", "content": response.content})
         return to_model_turn(response)
+
+    def adopt(self, turn: ModelTurn) -> None:
+        said: list[BetaContentBlockParam] = [
+            {"type": "tool_use", "id": call.id, "name": call.name, "input": call.arguments}
+            for call in turn.tool_calls
+        ]
+        if turn.text or not said:
+            said.insert(0, {"type": "text", "text": turn.text or NO_WORDS})
+        self._messages.append({"role": "assistant", "content": said})
 
     def transcript(self) -> list[dict[str, Any]]:
         import anthropic

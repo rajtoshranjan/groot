@@ -58,7 +58,14 @@ class UserMessage(BaseModel):
 
 
 JobName = Literal[
-    "morning_briefing", "mail_alerts", "heads_up", "purge", "reminders", "learn", "made_tools"
+    "morning_briefing",
+    "mail_alerts",
+    "heads_up",
+    "purge",
+    "reminders",
+    "learn",
+    "skills",
+    "made_tools",
 ]
 
 
@@ -149,5 +156,8 @@ class EventResult(BaseModel):
     # Whether the answer was already sent to the voice client a sentence at a
     # time (POST /events/stream), so it must not be said again.
     streamed: bool = False
+    # What the user should know about how it was answered, for the client to show under the
+    # answer and not to read aloud: it is no part of it.
+    note: str = ""
     # Where the time went, in milliseconds per stage (see domain/timing.py).
     timings: dict[str, int] = {}

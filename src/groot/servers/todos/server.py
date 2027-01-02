@@ -99,6 +99,7 @@ def build_server(store: TodoStore, *, tz: ZoneInfo, retention: timedelta) -> MCP
                     "text": todo.text,
                     "due": todo.due_at.isoformat(),
                     "added": todo.created_at.isoformat(),
+                    "nudged": todo.nudged,
                 }
                 for todo in store.open()
                 if todo.due_at is not None and todo.due_at < limit

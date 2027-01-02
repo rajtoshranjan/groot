@@ -1,7 +1,7 @@
 """Whole devices for tests: Groot's own stores in a folder each, on the in-memory network."""
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -29,13 +29,24 @@ NOW = datetime(2027, 1, 4, 9, 0, tzinfo=UTC)
 
 
 class Home:
-    def __init__(self, network: Network, folder: Path, name: str, here: str | None = None) -> None:
+    def __init__(
+        self,
+        network: Network,
+        folder: Path,
+        name: str,
+        here: str | None = None,
+        *,
+        can_lead: bool = True,
+    ) -> None:
         self.name = name
         self.network = network
         data = folder / name
         data.mkdir()
         self.env = data / ".env"
-        self.env.write_text(f"GROOT_DATA_DIR={data}\nGROOT_TIMEZONE=UTC\n")
+        self.env.write_text(
+            f"GROOT_DATA_DIR={data}\nGROOT_TIMEZONE=UTC\n"
+            f"GROOT_CAN_BE_MASTER={str(can_lead).lower()}\n"
+        )
         self.settings = self.settings_now()
         connect(self.settings.db_path).close()
         self.todos = TodoStore(self.settings.todos_path)
@@ -47,12 +58,16 @@ class Home:
         TraceLog(self.settings.trace_db_path).close()
         self.changed: list[str] = []
         self.restarts = 0
-        self.devices: Devices = device(network, folder, name, here=here)
+        self.devices: Devices = device(network, folder, name, here=here, can_lead=can_lead)
         self.sync = self.new_sync()
-        self.master = Master(
+        self.master = self.new_master()
+
+    def new_master(self) -> Master:
+        """Also as it is when Groot starts again."""
+        return Master(
             self.devices,
             MasterStore(connect(self.settings.db_path)),
-            can_lead=True,
+            can_lead=self.settings.can_be_master,
             catch_up=self.sync.catch_up,
             clock=lambda: self.network.now,
             sleep=lambda _: asyncio.sleep(0.005),
@@ -114,10 +129,13 @@ class Home:
 
 
 @asynccontextmanager
-async def homes(folder: Path, *names: str, joined: bool = True) -> AsyncIterator[list[Home]]:
-    """Devices by these names, all the user's, the first being where it began."""
+async def homes(
+    folder: Path, *names: str, joined: bool = True, never_lead: Collection[str] = ()
+) -> AsyncIterator[list[Home]]:
+    """Devices by these names, all the user's, the first being where it began. Those that
+    `never_lead` are as a phone is."""
     network = Network()
-    found = [Home(network, folder, name) for name in names]
+    found = [Home(network, folder, name, can_lead=name not in never_lead) for name in names]
     try:
         for home in found:
             await home.sync.start()

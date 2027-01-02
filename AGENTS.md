@@ -73,6 +73,29 @@ proposal. Turning on, going back and restoring are the user's clicks, so interna
 On a timer (`core/jobs/made_tools.py`) nobody can say yes: only `read` calls run.
 Prefer teaching Groot nothing new in code when a made tool could do it.
 
+### Skills Are Text, Never Power
+
+How something is done for the user is a skill (`servers/skills/`, `agent/skills.py`, `docs/skills.md`):
+a title, when it applies and the steps, as text the model reads. It is never run and names no
+permission: each step it describes goes through `_execute` like any other. The instructions hold
+only titles, the same in every conversation until one changes. What Groot works out by itself
+(`core/jobs/skills.py`) comes from a request with no tools, after the user has gone quiet, and is kept
+in memory only until then. It is a draft whenever other people's text was read on the way, or when it would
+change what the user wrote: a draft is never given to the model, and only the user's click keeps one.
+Keeping, turning on, going back and restoring are therefore internal. Each device looks at what was done on it.
+
+### A Web Address Can Carry Something Out
+
+Groot reads web pages with `read_page` (`servers/pages/`, `docs/web-pages.md`), which only reads. What it has
+read could leave inside an address, so once a conversation is tainted it opens by itself only one that somebody
+else named, letter for letter (`domain/addresses.py`): the user, their screen, a page or a search result.
+Any other is a proposal, never a refusal, and the user's yes brings the page into the conversation
+(`core/pages.py`). A tool of Groot's own that opens an address says so in the registry (`addresses`) and gets this
+from `decide`; never check it in a server, and never let what the model wrote, mail, code's output or Groot's own
+notes name one. Made tools and live cards can't use it at all: nobody is there to say yes.
+Anything of Groot's own that reaches the web goes through `servers/outbound.py`: never a second client.
+A website that needs reading in its own way is a `Site` in `servers/pages/sites/`, never a branch in the reader.
+
 ### The Board Shows, It Never Acts
 
 Groot's whiteboard (`servers/whiteboard/`, `core/board.py`, `docs/board.md`) holds typed blocks
@@ -94,8 +117,11 @@ The model never calls Google's tools. It calls the rules server, which queries
 the source (the registry entries behind it), applies `servers/rules/rulebook/` (calendar rules in code, mail
 rules from the user's `rulebook.toml`) and returns only what passes. Tools for
 Groot's own jobs are listed as `internal_tools` and never offered to the model.
-Data models in `domain/` carry only fields the model may see: no descriptions,
-bodies, attachments or links.
+Data models in `domain/` carry only fields the model may see: no descriptions or links.
+Mail is listed without its text. Only `read_mail` (`servers/rules/read_tools.py`) opens a message,
+its conversation or a file that came with it: one at a time, only what the rulebook lets through, and
+only after `domain/mail_text.py` has taken out links, codes to sign in with and what its sender hid. Never
+give a body or a file on another way. A job gets lists only.
 
 ### Plugin-Based LLM Layer
 
@@ -108,6 +134,10 @@ starts them). A new provider is a new adapter plus one line in `llm/registry.py`
 Using the same provider with other settings goes through `with_settings`, never a second
 instance: two could renew one sign-in at once and end it. Adapters keep the
 vendor-format transcript inside their `LLMSession` and replay assistant turns unchanged.
+Which model answers when the chosen one can't is decided in one place, `llm/backup.py`, for every provider alike: the loop, a job or an
+adapter never picks another itself. An adapter only says that it can't answer (`ModelUnavailable`, never for a request that is wrong
+or a model that declines) and takes over what another one said (`adopt`). A backup goes on where the task is, with the same checks
+and the same `RunState`: no step is ever done again because the model changed.
 
 ### Every Trigger Is An Event
 
@@ -161,7 +191,7 @@ plain functions take turns. Make a tool `async` only when it waits for something
 
 A tool above `local_control` never runs inside the loop. `private_write` is
 only for changes to Groot's own local data that nobody else sees and one call
-undoes (reminders, to-dos, memory in `profile.md`); memory and to-dos are also
+undoes (reminders, to-dos, skills, memory in `profile.md`); memory and to-dos are also
 `asked_only`: once a conversation has read other people's text, a change to them
 runs only if the user asked for it in their own words, and is otherwise a
 proposal. Never refuse a request, or ask the user to start over, because of what
@@ -269,9 +299,12 @@ code for one question, and the made tools kept for next time.
 - A sign-in that changes when it is renewed is renewed by the master alone, and only when it knows it has the newest
   (`Master.may_renew`): a spent one could end it for all. So a device that is removed or leaves keeps none of those
   (`RENEWED`), and all else. A lost one's sign-ins are ended (`core/lost.py`).
+  A device that can't be the master, such as a phone, must work with all others off: it has sign-ins of its own
+  (`this-device`), never shared and renewed by itself alone. Anything new that waits for the master says what happens without one.
 - No first-party outbound tool that runs unasked: nothing of Groot's own fetches
-  URLs or calls webhooks, but for one: a made tool may GET from a host the user
-  approved for that tool, through the toolbox gate, and nowhere else. The only first-party tool that sends messages is
+  URLs or calls webhooks, but for two that only read: a made tool may GET from a host the user
+  approved for that tool, through the toolbox gate, and nowhere else; and `read_page` opens an address
+  under the rule above, without cookies, a sign-in or anything about the user. The only first-party tool that sends messages is
   `send_email` (off unless `mail_send_enabled`): `irreversible_write`, so every
   message is a proposal shown in full and sent from the assistant account only
   once the user confirms it. Only jobs use `notify/`, sending link-free text to
@@ -360,7 +393,7 @@ fix the cause. Remove unused code instead of commenting it out.
 - `config/` — the server registry, MCP presets, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS helper (`clients/macos`) and the Android app, which carries the service with it (`clients/android`).
 - `deploy/` — the Mac installer and launchd user service (laptop), the Linux installer and systemd units (Ubuntu, Raspberry Pi) and Docker compose (always-on box).
-- `docs/` — architecture, features, the design every app shares (`design.md`), Google setup and one guide per area (mail, voice, Linux, Android, always-on, holds, events and email, control, MCP servers, code mode, made tools, the whiteboard, Discord, your devices).
+- `docs/` — architecture, features, the design every app shares (`design.md`), Google setup and one guide per area (mail, voice, Linux, Android, always-on, holds, events and email, control, MCP servers, code mode, made tools, skills, the whiteboard, web pages, Discord, your devices).
 - `benchmarks/` — what Groot itself adds (`control_latency.py`) and the real model's speed, tokens and right answers (`live_model.py`, uses the model account).
 - `tests/` — pytest, async tests via the anyio plugin.
 

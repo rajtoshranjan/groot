@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from groot.config import REPO_ROOT
 from groot.domain.permissions import PermissionLevel
-from groot.domain.signins import Renewals
+from groot.domain.signins import BORROWED, Renewals
 from groot.errors import ConfigError
 from groot.tools import oauth
 from groot.tools.connect import client_target
@@ -78,12 +78,14 @@ def listing(
     auth_dir: Path | None = None,
     google_files: Callable[[ServerSpec], bool] | None = None,
     names: Mapping[str, str] = MappingProxyType({}),
+    borrows: bool = False,
 ) -> list[dict[str, Any]]:
     """Every server, Groot's own first, with secret names but never their values.
 
     `signed_in` is set only for a server whose token comes from a sign-in;
     `google_files` tells it for the Google servers you added. `names`: what your devices are
-    called, by the names their data goes by.
+    called, by the names their data goes by. `borrows`: only your other devices renew the
+    sign-ins they share, and `borrowed` then says so of a server that has no other here.
     """
 
     def signed_in(spec: ServerSpec) -> bool | None:
@@ -92,8 +94,13 @@ def listing(
                 return google_files is not None and google_files(spec)
             return google_signed_in
         if spec.auth == "oauth":
-            return auth_dir is not None and oauth.signed_in(auth_dir, spec)
+            return auth_dir is not None and oauth.signed_in(oauth.used_dir(auth_dir, spec), spec)
         return None
+
+    def borrowed(spec: ServerSpec) -> str:
+        if not borrows or spec.auth != "oauth" or auth_dir is None or not signed_in(spec):
+            return ""
+        return BORROWED if oauth.used_dir(auth_dir, spec) == auth_dir else ""
 
     return [
         {
@@ -104,6 +111,7 @@ def listing(
             "required": spec.required,
             "auth": spec.auth,
             "signed_in": signed_in(spec),
+            "borrowed": borrowed(spec),
             "kind": "url" if spec.url else "command",
             "target": spec.target(),
             "command": spec.command,
@@ -175,7 +183,7 @@ def connect(registry: Registry, name: str) -> Registry:
 
 def forget_sign_in(auth_dir: Path, name: str) -> None:
     """The browser sign-in goes with a server you removed, or whose address changed."""
-    oauth.sign_out(auth_dir, name)
+    oauth.forget(auth_dir, name)
 
 
 def set_level(registry: Registry, name: str, tool: str, level: str) -> Registry:

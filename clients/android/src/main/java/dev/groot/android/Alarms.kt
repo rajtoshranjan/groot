@@ -1,5 +1,5 @@
-// Reminders while the app is asleep. Android wakes it with one alarm, for the next reminder;
-// Groot itself then delivers what is due (`groot reminders ring`), as on every device. The
+// Reminders and to-dos while the app is asleep. Android wakes it with one alarm, for the next
+// that is due; Groot itself then delivers what is due (`groot reminders ring`), as on every device. The
 // alarm knows a time and nothing else: what a reminder says stays with Groot.
 package dev.groot.android
 
@@ -11,22 +11,19 @@ import android.content.Intent
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import java.time.OffsetDateTime
-import org.json.JSONArray
 
 object Alarms {
     private const val NEXT = "next"
     /** When one that is due already is looked at again: another device may be telling it. */
     private const val AGAIN = 5 * 60_000L
 
-    /** Sets the alarm for the next reminder there is now. */
+    /** Sets the alarm for the next reminder or to-do there is now. */
     suspend fun plan(context: Context) {
-        val coming = Groot.run("reminders", "--json").read { text ->
-            JSONArray(text).texts("due_at").map { OffsetDateTime.parse(it).toInstant().toEpochMilli() }
-        } ?: return
-        set(context, coming.minOrNull())
+        val next = Groot.run("reminders", "next")
+        if (!next.ok) return
+        val at = next.orEmpty.trim()
+        set(context, if (at.isEmpty()) null else OffsetDateTime.parse(at).toInstant().toEpochMilli())
     }
-
-    private fun JSONArray.texts(name: String) = objects().map { it.text(name) }
 
     /** Delivers what is due, then waits for the next. */
     suspend fun ring(context: Context) = Awake.during {

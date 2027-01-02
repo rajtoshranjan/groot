@@ -13,9 +13,9 @@ import httpx2
 import pytest
 
 from groot.config import Settings
-from groot.core.signins import SignIns
+from groot.core.signins import SignIns, only_others_renew
 from groot.domain.signins import LeftToTheService
-from groot.errors import AuthError
+from groot.errors import AuthError, SignInElsewhere
 from groot.llm.chatgpt import ChatGPTProvider
 from groot.llm.chatgpt_auth import ChatGPTTokens
 from groot.storage.files import write_private
@@ -249,3 +249,230 @@ async def test_signing_in_to_one_thing_says_nothing_about_another(tmp_path: Path
         # Assert
         await until(lambda: mac.master.may_renew("mcp jira"))
         assert not mac.master.may_renew(CHATGPT)
+
+
+@asynccontextmanager
+async def with_a_phone(folder: Path, *, expires_in: float) -> AsyncIterator[list[Home]]:
+    """A computer that is signed in, and a phone that joined it."""
+    async with homes(folder, "pc", "phone", joined=False, never_lead={"phone"}) as (pc, phone):
+        sign_in(pc, expires_in=expires_in)
+        await phone.join(pc)
+        await until(lambda: pc.master.may_renew(CHATGPT) and phone.master.holder == "pc-data")
+        yield [pc, phone]
+
+
+async def test_a_phone_says_at_once_that_the_computer_is_off(tmp_path: Path) -> None:
+    async with with_a_phone(tmp_path, expires_in=10) as (pc, phone):
+        # Arrange
+        openai = OpenAI()
+        there = tokens(phone, openai)
+        await pc.go_away()
+        await goes_on(phone, 60)
+        asked = phone.network.lines[await phone.devices.id()].asked
+        asked.clear()
+
+        # Act
+        with pytest.raises(SignInElsewhere, match=r"pc.*can't be reached"):
+            await there.access_token()
+
+        # Assert: nothing waits for an answer that can't come.
+        assert [message["ask"] for _, message in asked if message["ask"] == "renew"] == []
+        assert openai.asked == 0
+
+
+async def test_a_phone_uses_what_is_left_of_the_access_while_the_computer_is_off(
+    tmp_path: Path,
+) -> None:
+    async with with_a_phone(tmp_path, expires_in=60) as (pc, phone):
+        # Arrange: due to be renewed, and still good for a minute.
+        there = tokens(phone, OpenAI())
+        await pc.go_away()
+        await goes_on(phone, 60)
+
+        # Act
+        got = await there.access_token()
+
+        # Assert
+        assert got == "access-0"
+
+
+async def test_a_phone_finds_the_computer_it_has_not_heard_from_for_a_while(
+    tmp_path: Path,
+) -> None:
+    async with with_a_phone(tmp_path, expires_in=10) as (pc, phone):
+        # Arrange: Android let the app sleep, and it has asked nobody since.
+        openai = OpenAI()
+        tokens(pc, openai)
+        there = tokens(phone, openai)
+        phone.network.later(hours=1)
+        pc.master.beat()
+        await until(lambda: pc.master.may_renew(CHATGPT))
+
+        # Act
+        got = await there.access_token()
+
+        # Assert
+        assert got == "access-1"
+
+
+async def test_another_computer_renews_it_once_it_has_taken_over(tmp_path: Path) -> None:
+    names = ("pc", "mac", "phone")
+    async with homes(tmp_path, *names, joined=False, never_lead={"phone"}) as (pc, mac, phone):
+        # Arrange
+        sign_in(pc, expires_in=10)
+        await mac.join(pc)
+        await phone.join(pc)
+        await until(lambda: pc.master.may_renew(CHATGPT) and phone.master.holder == "pc-data")
+        for home in (mac, phone, pc):
+            await home.meet()
+        openai = OpenAI()
+        tokens(mac, openai)
+        there = tokens(phone, openai)
+        await pc.go_away()
+        for _ in range(20):
+            await goes_on(mac, 5)
+            await mac.meet()
+        await until(mac.master.leads)
+
+        # Act
+        got = await there.access_token()
+
+        # Assert
+        assert got == "access-1"
+
+
+async def test_a_phone_with_a_sign_in_of_its_own_needs_no_computer(tmp_path: Path) -> None:
+    async with with_a_phone(tmp_path, expires_in=10) as (pc, phone):
+        # Arrange
+        openai = OpenAI()
+        own = phone.settings.chatgpt_device_auth_path
+        shared = phone.settings.chatgpt_auth_path
+        write_private(own, json.dumps(stored(phone) | {"client_id": "app", "expires_at": 0}))
+        await pc.go_away()
+        provider = ChatGPTProvider(phone.settings)
+        provider.share_sign_in(
+            SignIns(phone.devices, phone.master, share=phone.sync.take_in, fetch=phone.sync.fetch)
+        )
+        held = ChatGPTTokens(own, transport=httpx2.MockTransport(openai.answer))
+
+        # Act
+        got = await held.access_token()
+
+        # Assert
+        assert provider.tokens.renewals is None
+        assert got == "access-1"
+        assert json.loads(shared.read_text())["refresh_token"] == "refresh-0"
+
+
+async def test_a_master_that_wakes_renews_as_soon_as_it_knows_it_still_is(tmp_path: Path) -> None:
+    async with with_a_phone(tmp_path, expires_in=10) as (pc, phone):
+        # Arrange: the phone is off, and the pc has slept.
+        openai = OpenAI()
+        held = tokens(pc, openai)
+        await phone.go_away()
+        pc.network.later(hours=8)
+
+        # Act: the first question after it woke.
+        asked = asyncio.create_task(held.access_token())
+        await goes_on(pc, 20)
+
+        # Assert
+        assert await asked == "access-1"
+
+
+async def test_a_computer_left_alone_by_the_one_that_renews_may_have_its_own(
+    tmp_path: Path,
+) -> None:
+    async with signed_in(tmp_path, expires_in=3600) as (mac, pi):
+        # Arrange
+        await pi.meet()
+        await until(lambda: pi.master.may_renew(CHATGPT) or not only_others_renew(pi.settings))
+        before = only_others_renew(pi.settings)
+        await mac.go_away()
+        pi.network.later(hours=8)
+
+        # Act
+        await until(lambda: only_others_renew(pi.settings))
+
+        # Assert
+        assert not before
+
+
+@pytest.mark.parametrize("away", [False, True])
+async def test_what_could_not_be_renewed_at_the_start_is_once_it_can_be(
+    tmp_path: Path, away: bool
+) -> None:
+    async with with_a_phone(tmp_path, expires_in=3600) as (pc, phone):
+        # Arrange
+        renewed: list[str] = []
+        there = SignIns(pc.devices, pc.master, share=pc.sync.take_in, fetch=pc.sync.fetch)
+        here = SignIns(
+            phone.devices, phone.master, share=phone.sync.take_in, fetch=phone.sync.fetch
+        )
+
+        async def renew() -> None:
+            renewed.append("jira")
+
+        there.renews("mcp jira", renew)
+        if away:
+            await pc.go_away()
+            await goes_on(phone, 60)
+
+        async def later(_: float) -> None:
+            pc.network.away.clear()
+            await phone.meet()
+
+        # Act
+        await here.get_back(["mcp jira"], sleep=later)
+
+        # Assert
+        assert renewed == ["jira"]
+
+
+async def test_a_device_that_cant_renew_just_now_is_asked_again_and_not_all_the_time(
+    tmp_path: Path,
+) -> None:
+    async with with_a_phone(tmp_path, expires_in=3600) as (pc, phone):
+        # Arrange: the pc is there, and can't renew it until its 4th try.
+        tries: list[int] = []
+        looks: list[float] = []
+        there = SignIns(pc.devices, pc.master, share=pc.sync.take_in, fetch=pc.sync.fetch)
+        here = SignIns(
+            phone.devices, phone.master, share=phone.sync.take_in, fetch=phone.sync.fetch
+        )
+
+        async def renew() -> None:
+            tries.append(len(looks))
+            if len(tries) < 5:
+                raise AuthError("could not reach Jira")
+
+        async def later(seconds: float) -> None:
+            looks.append(seconds)
+
+        there.renews("mcp jira", renew)
+
+        # Act
+        with pytest.raises(SignInElsewhere, match="could not reach Jira"):
+            await here.renewed_elsewhere("mcp jira")
+        await here.get_back(["mcp jira"], sleep=later)
+
+        # Assert
+        assert tries == [0, 0, 2, 6, 14]
+
+
+async def test_one_that_is_this_devices_to_renew_is_renewed_here(tmp_path: Path) -> None:
+    async with with_a_phone(tmp_path, expires_in=3600) as (pc, _):
+        # Arrange
+        renewed: list[str] = []
+        here = SignIns(pc.devices, pc.master, share=pc.sync.take_in, fetch=pc.sync.fetch)
+
+        async def renew() -> None:
+            renewed.append("jira")
+
+        here.renews("mcp jira", renew)
+
+        # Act
+        await here.get_back(["mcp jira"])
+
+        # Assert
+        assert renewed == ["jira"]

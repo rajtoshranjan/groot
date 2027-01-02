@@ -51,6 +51,7 @@ def setting(
     when: dict[str, tuple[str, ...]] | None = None,
     examples: tuple[str, ...] = (),
     here: bool = False,
+    kind: Literal["list"] | None = None,
     default_factory: Callable[[], Any] | None = None,
     **constraints: Any,
 ) -> Any:
@@ -60,7 +61,8 @@ def setting(
     for one model provider names it, and Settings shows it only while that
     provider is chosen. `section` groups rows into cards on a page, and `when`
     shows a row only while another setting matches one of the listed values.
-    `examples` show what to type where the default doesn't. `here`: it is about this
+    `kind` says how it is edited where its type doesn't: a `list` is text with commas, whose
+    order counts. `examples` show what to type where the default doesn't. `here`: it is about this
     device, its files, engines or ports, and never goes to the user's other ones."""
     extra: JsonDict = {
         "group": group,
@@ -70,6 +72,7 @@ def setting(
         "when": {key: list(values) for key, values in when.items()} if when else None,
         "examples": list(examples),
         "here": here,
+        "kind": kind,
     }
     if default_factory is not None:
         return Field(
@@ -187,6 +190,15 @@ class Settings(BaseSettings):
 
     llm_provider: str = setting(
         "chatgpt", group="Model", help="Which model provider answers questions."
+    )
+    # Each `provider` or `provider/model`. Empty: a question fails when the model can't answer.
+    backup_models: str = setting(
+        "",
+        group="Model",
+        help="Who answers when your model can't: its limit is reached, you are signed out of it "
+        "or it can't be reached. Asked in this order.",
+        kind="list",
+        examples=("anthropic", "chatgpt/gpt-6.2-sol"),
     )
     anthropic_model: str = setting(
         "claude-opus-5-5", group="Model", help="Anthropic model.", provider="anthropic"
@@ -389,6 +401,12 @@ class Settings(BaseSettings):
         "high",
         group="Made by Groot",
         help="How hard it thinks while writing. Only making a tool gets slower.",
+    )
+    # How something was done, kept as a skill (servers/skills/, core/jobs/skills.py).
+    learn_skills: bool = setting(
+        True,
+        group="Privacy",
+        help="When something took finding out, keep how it was done for the next time.",
     )
     # The journal (storage/journal.py): each question and its answer in two short,
     # redacted lines, so a new conversation knows what came before it.
@@ -740,6 +758,12 @@ class Settings(BaseSettings):
         group="Google",
         help="Propose new, moved and cancelled events on your calendars (sign in again).",
     )
+    mail_read_enabled: bool = setting(
+        True,
+        group="Google",
+        help="Open a whole message, its conversation or an attachment when an answer needs it. "
+        "Off: only senders, subjects and previews.",
+    )
     mail_send_enabled: bool = setting(
         False,
         group="Google",
@@ -981,6 +1005,11 @@ class Settings(BaseSettings):
     def toolbox_path(self) -> Path:
         """The tools Groot made for itself (owner-only)."""
         return self.data_dir / "toolbox.db"
+
+    @property
+    def skills_path(self) -> Path:
+        """How things are done for the user, as Groot was taught or worked out (owner-only)."""
+        return self.data_dir / "skills.db"
 
     @property
     def board_path(self) -> Path:

@@ -98,6 +98,15 @@ def ask(settings: Settings, event: dict[str, object]) -> dict[str, Any]:
     return body
 
 
+def confirm(settings: Settings, action_id: str) -> dict[str, Any]:
+    """The user's yes to what was shown. What follows from it, such as a new tool's first
+    run or the answer a web page was for, may take as long as a question."""
+    outcome: dict[str, Any] = request(
+        settings, "POST", f"/actions/{action_id}/confirm", timeout=ASK_TIMEOUT
+    )
+    return outcome
+
+
 def ask_streaming(
     settings: Settings, event: dict[str, object], say: Callable[[str], None]
 ) -> dict[str, Any]:

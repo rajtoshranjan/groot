@@ -81,12 +81,13 @@ RATE: dict[str, object] = {
     "sites": ["api.example.com"],
     "first_run": {"to": "INR"},
 }
+TOMORROW = datetime.now() + timedelta(days=1)
 NUDGE: dict[str, object] = {
     "name": "nudge",
     "purpose": "Sets a reminder.",
     "script": (
         "async def main(text):\n"
-        "    return await reminders__create_reminder(text=text, at='2026-12-30T09:00:00')"
+        f"    return await reminders__create_reminder(text=text, at='{TOMORROW:%Y-%m-%dT09:00:00}')"
     ),
     "parameters": [{"name": "text", "type": "str"}],
     "uses": ["reminders__create_reminder"],

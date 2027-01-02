@@ -25,7 +25,8 @@ from groot.integrations.google.oauth import (
 )
 from groot.servers.rules.server import build_server
 from groot.servers.rules.sources import FixtureCalendarSource, build_sources
-from tests.conftest import FIXTURE, IST, google_mcp
+from tests.conftest import FIXTURE, IST, RULEBOOK_EXAMPLE, google_mcp
+from tests.google_mail import Mailbox
 
 pytestmark = pytest.mark.anyio
 
@@ -123,36 +124,21 @@ def calendar_server(calls: list[tuple[str, dict[str, Any]]]) -> MCPServer:
     return server
 
 
-def gmail_server(calls: list[tuple[str, dict[str, Any]]]) -> MCPServer:
-    """Google's Gmail MCP server: records each message sent."""
-    server = MCPServer("gmail")
-
-    @server.tool()
-    def send_message(
-        to: list[str],
-        subject: str,
-        body: str,
-        includeSignature: bool,
-        cc: list[str] | None = None,
-    ) -> dict[str, Any]:
-        """Send a message."""
-        calls.append(("send_message", given(locals())))
-        return {"id": "sent-1"}
-
-    return server
-
-
 class Google:
     """The rules server wired to the stand-ins, and everything sent to them."""
 
     def __init__(self, tmp_path: Path) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         calendar_mcp = google_mcp(tmp_path, calendar_server(self.calls), "Google Calendar")
+        box = Mailbox(tmp_path)
+        box.calls = self.calls
         self.server = build_server(
             tz=IST,
             calendar=GoogleCalendarSource(calendar_mcp, [MINE, WORK], IST),
             events=GoogleCalendarWriter(calendar_mcp, [MINE, WORK], IST),
-            sender=GmailSender(google_mcp(tmp_path, gmail_server(self.calls), "Gmail")),
+            mail=box.source,
+            rulebook_path=RULEBOOK_EXAMPLE,
+            sender=box.sender,
         )
 
     async def call(self, tool: str, **arguments: Any) -> tuple[bool, str]:

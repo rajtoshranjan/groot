@@ -177,6 +177,7 @@ private fun Body(model: PanelModel, chooseModel: () -> Unit) {
         is PanelMode.Answered -> Gutter {
             Detail(mode.answer.question, maxLines = 2)
             FittedScroll { Selectable(mode.answer.text, Typeface.response, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
+            if (mode.answer.note.isNotEmpty()) Detail(mode.answer.note)
             if (waiting != null) {
                 val first = mode.answer.waiting.firstOrNull { asked -> model.waiting.any { it.id == asked.id } } ?: waiting
                 WaitingRow(model.waiting.size) { model.review(first) }
@@ -223,8 +224,8 @@ private fun WaitingRow(count: Int, review: () -> Unit) {
     ) {
         Box(Modifier.size(8.dp).clip(CircleShape).background(waiting))
         Detail(
-            if (count == 1) "1 change is waiting for your OK. Nothing has run."
-            else "$count changes are waiting for your OK. Nothing has run.",
+            if (count == 1) "1 thing is waiting for your OK. Nothing has run."
+            else "$count things are waiting for your OK. Nothing has run.",
             Modifier.weight(1f), Palette.current.text,
         )
         GrootButton("Review", onClick = review)

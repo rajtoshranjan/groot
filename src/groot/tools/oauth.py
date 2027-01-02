@@ -8,13 +8,17 @@ they expire; a server not signed in is skipped with a note saying so, without
 being contacted. The MCP SDK does the protocol (discovery, registering Groot as
 a client, PKCE, refresh); this module only stores, opens and listens. Tokens
 are never listed or logged.
+
+Those files are the same on all of the user's devices, and one device renews them. A device
+may have a sign-in to itself instead, in a folder beside them that no other device gets: a
+phone does, since it can't renew the shared ones.
 """
 
 import asyncio
 import json
 import time
 import webbrowser
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Collection
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -34,7 +38,7 @@ from pydantic import AnyUrl
 
 from groot import callback
 from groot.domain.signins import Renewals
-from groot.errors import AuthError, ConfigError
+from groot.errors import AuthError, ConfigError, SignInElsewhere
 from groot.storage.files import exclusively, write_private
 from groot.tools.connect import open_client, reason, root_cause
 from groot.tools.registry import ServerSpec
@@ -44,6 +48,38 @@ REDIRECT_PORT = 8767
 CALLBACK_PATH = "/callback"
 # How long the browser sign-in may take before it is given up.
 SIGN_IN_SECONDS = 300.0
+# Under the folder of those the devices share: what this device has to itself.
+OWN = "this-device"
+LOGIN_AT = "from Settings → MCP Servers"
+
+
+def own_dir(auth_dir: Path) -> Path:
+    return auth_dir / OWN
+
+
+def used_dir(auth_dir: Path, spec: ServerSpec) -> Path:
+    """Where the sign-in to the server is that this device uses: its own, or the shared one."""
+    own = own_dir(auth_dir)
+    return own if signed_in(own, spec) else auth_dir
+
+
+def login_dir(auth_dir: Path, spec: ServerSpec, *, here: bool) -> Path:
+    """Where signing in keeps what it gets; `here`: for this device alone."""
+    return own_dir(auth_dir) if here else used_dir(auth_dir, spec)
+
+
+def forget(auth_dir: Path, name: str) -> None:
+    """Every sign-in to the server on this device."""
+    for folder in (auth_dir, own_dir(auth_dir)):
+        sign_out(folder, name)
+
+
+def forget_others(auth_dir: Path, names: Collection[str]) -> None:
+    """Drops what this device has to itself for servers that are gone: they may have been
+    removed on another device."""
+    for path in own_dir(auth_dir).glob("*.json"):
+        if path.stem not in names:
+            path.unlink(missing_ok=True)
 
 
 def token_path(auth_dir: Path, name: str) -> Path:
@@ -221,9 +257,15 @@ class SharedSignIn(httpx2.Auth):
         self._turn = asyncio.Lock()
 
     async def use(self) -> None:
-        """Asks the server for its tools, which renews the sign-in when it is due."""
-        async with open_client(self._spec.url or "", headers=self._spec.headers, auth=self) as http:
-            await http.list_tools()
+        """Asks the server for its tools, which renews the sign-in when it is due. What counts
+        is the sign-in: the server may be one that only another device reaches."""
+        url, headers = self._spec.url or "", self._spec.headers
+        try:
+            async with open_client(url, headers=headers, auth=self) as http:
+                await http.list_tools()
+        except Exception as exc:
+            if not self._signer.context.is_token_valid():
+                raise AuthError(reason(exc)) from exc
 
     async def async_auth_flow(
         self, request: httpx2.Request
@@ -245,7 +287,11 @@ class SharedSignIn(httpx2.Auth):
         await self._reread()
         context = self._signer.context
         due = not context.is_token_valid() and context.can_refresh_token()
-        if due and await self._renewals.renewed_elsewhere(self.kind):
+        try:
+            renewed = due and await self._renewals.renewed_elsewhere(self.kind)
+        except SignInElsewhere as exc:
+            raise SignInElsewhere(f"{exc} {LOGIN_AT}") from None
+        if renewed:
             await self._reread()
             # Never renewed here, even when the two devices' clocks differ.
             context.token_expiry_time = None
@@ -346,13 +392,13 @@ async def _wait_for_code(port: int = REDIRECT_PORT) -> AuthorizationCodeResult:
 
 def _needs_sign_in(name: str) -> Callable[[str], Awaitable[None]]:
     async def refuse(_: str) -> None:
-        raise AuthError(f"not signed in to {name}: sign in from Settings → MCP Servers")
+        raise AuthError(f"not signed in to {name}: sign in {LOGIN_AT}")
 
     return refuse
 
 
 async def _never() -> AuthorizationCodeResult:
-    raise AuthError("a browser sign-in happens only from Settings → MCP Servers")
+    raise AuthError(f"a browser sign-in happens only {LOGIN_AT}")
 
 
 def _read(path: Path) -> dict[str, Any]:

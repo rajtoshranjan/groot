@@ -15,8 +15,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 from groot.config import Effort, Settings
-from groot.errors import ConfigError, LLMError
+from groot.errors import ConfigError, LLMError, ModelUnavailable
 from groot.llm.base import (
+    NO_WORDS,
     BaseLLMProvider,
     ImageInput,
     LLMSession,
@@ -28,6 +29,8 @@ from groot.llm.base import (
     ToolOutcome,
     ToolSpec,
     Usage,
+    retries,
+    status_error,
 )
 
 if TYPE_CHECKING:
@@ -36,6 +39,7 @@ if TYPE_CHECKING:
         FunctionToolParam,
         Response,
         ResponseFunctionCallOutputItemListParam,
+        ResponseInputItemParam,
         ResponseInputParam,
         ResponsesServerEvent,
         ResponseStreamEvent,
@@ -44,6 +48,9 @@ if TYPE_CHECKING:
     from openai.types.shared_params import Reasoning
 
 MAX_OUTPUT_TOKENS = 16_000
+# What a stream that began can end with that says nothing about the request.
+SERVICE_FAILED = frozenset({"server_error", "server_is_overloaded", "slow_down"})
+LIMITED = frozenset({"rate_limit_exceeded", "insufficient_quota", "usage_limit_reached"})
 
 
 _loaded = False
@@ -63,8 +70,8 @@ def _client(settings: Settings) -> openai.AsyncOpenAI:
     kept = settings.openai_api_key.get_secret_value()
     if not kept or "OPENAI_API_KEY" in os.environ:
         # The SDK reads it from there itself.
-        return openai.AsyncOpenAI()
-    return openai.AsyncOpenAI(api_key=kept)
+        return openai.AsyncOpenAI(max_retries=retries(settings))
+    return openai.AsyncOpenAI(api_key=kept, max_retries=retries(settings))
 
 
 class OpenAIProvider(BaseLLMProvider):
@@ -82,7 +89,7 @@ class OpenAIProvider(BaseLLMProvider):
             try:
                 client = _client(settings)
             except openai.OpenAIError as exc:
-                raise LLMError(f"OpenAI client could not start: {exc}") from exc
+                raise ModelUnavailable(f"OpenAI client could not start: {exc}") from exc
             async with client:
                 return sorted([model.id async for model in client.models.list()])
 
@@ -105,7 +112,7 @@ class OpenAIProvider(BaseLLMProvider):
             try:
                 self._client = _client(self.settings)
             except openai.OpenAIError as exc:
-                raise LLMError(f"OpenAI client could not start: {exc}") from exc
+                raise ModelUnavailable(f"OpenAI client could not start: {exc}") from exc
         return self._client
 
     def open_session(
@@ -189,13 +196,28 @@ def mapped_errors(service: str, *, credentials_hint: str) -> Iterator[None]:
     try:
         yield
     except openai.AuthenticationError as exc:
-        raise LLMError(f"{service} rejected the credentials; {credentials_hint}.") from exc
-    except openai.RateLimitError as exc:
-        raise LLMError(f"{service} rate limit reached; try again shortly.") from exc
+        told = f"{service} rejected the credentials; {credentials_hint}."
+        raise ModelUnavailable(told) from exc
     except openai.APIStatusError as exc:
-        raise LLMError(f"{service} error {exc.status_code}: {exc.message}") from exc
+        limited = isinstance(exc, openai.RateLimitError)
+        told = (
+            f"{service} rate limit reached; try again shortly."
+            if limited
+            else f"{service} error {exc.status_code}: {exc.message}"
+        )
+        raise status_error(told, exc.status_code, exc.response.headers) from exc
     except openai.APIConnectionError as exc:
-        raise LLMError(f"Could not reach {service}.") from exc
+        again = not isinstance(exc, openai.APITimeoutError)
+        raise ModelUnavailable(f"Could not reach {service}.", passing=True, again=again) from exc
+
+
+def stream_error(message: str, code: str | None) -> LLMError:
+    """The error for a reply that failed after it had begun."""
+    if code in LIMITED:
+        return ModelUnavailable(message)
+    if not code or code in SERVICE_FAILED:
+        return ModelUnavailable(message, passing=True, again=True)
+    return LLMError(message)
 
 
 class AnswerText:
@@ -240,11 +262,13 @@ async def read_stream(
             return event.response
         if event.type == "response.failed":
             error = event.response.error
-            raise LLMError(f"{service} failed: {error.message if error else 'unknown'}")
+            told = f"{service} failed: {error.message if error else 'unknown'}"
+            raise stream_error(told, error.code if error else None)
         if event.type == "error":
-            known = (explained or {}).get(event.code or "")
-            raise LLMError(known or f"{service} error: {event.message}")
-    raise LLMError(f"The {service} reply was cut off; try again.")
+            if known := (explained or {}).get(event.code or ""):
+                raise ModelUnavailable(known)
+            raise stream_error(f"{service} error: {event.message}", event.code)
+    raise stream_error(f"The {service} reply was cut off; try again.", None)
 
 
 class OpenAISession(LLMSession):
@@ -304,6 +328,26 @@ class OpenAISession(LLMSession):
         self._previous_id = response.id
         self._pending = []
         return to_model_turn(response)
+
+    def adopt(self, turn: ModelTurn) -> None:
+        self._pending.extend(adopted(turn))
+
+
+def adopted(turn: ModelTurn) -> list[ResponseInputItemParam]:
+    """A reply another model gave, as input. Shared with the ChatGPT-plan adapter."""
+    said: list[ResponseInputItemParam] = []
+    if turn.text or not turn.tool_calls:
+        said.append({"role": "assistant", "content": turn.text or NO_WORDS})
+    for call in turn.tool_calls:
+        said.append(
+            {
+                "type": "function_call",
+                "call_id": call.id,
+                "name": call.name,
+                "arguments": json.dumps(call.arguments),
+            }
+        )
+    return said
 
 
 def to_model_turn(response: Response) -> ModelTurn:

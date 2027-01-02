@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -20,7 +20,7 @@ from groot.core.handler import EventHandler
 from groot.core.tasks import TaskBoard
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ChatError, LLMError
-from groot.llm.base import ModelTurn
+from groot.llm.base import ModelTurn, StandIn
 from groot.servers.tasks.server import build_server as build_tasks_server
 from groot.servers.tasks.store import TaskStore
 from groot.storage.actions import ActionStore
@@ -152,6 +152,19 @@ async def test_a_message_is_answered(settings: Settings) -> None:
 
     # Assert
     assert rig.room.said == ["Free after 3."]
+
+
+async def test_what_to_know_about_an_answer_comes_under_it(settings: Settings) -> None:
+    # Arrange
+    because = StandIn("scripted", "spare-1", "Your plan's limit is reached.")
+    answered = replace(text_turn("Free after 3."), stand_in=because)
+    async with rigged(settings, [answered]) as rig:
+        # Act
+        await rig.chat.heard("Am I free today?")
+
+    # Assert
+    note = "Your plan's limit is reached. spare-1 answered instead."
+    assert rig.room.said == [f"Free after 3.\n\n{note}"]
 
 
 async def test_the_model_knows_that_the_user_is_not_at_the_mac(settings: Settings) -> None:

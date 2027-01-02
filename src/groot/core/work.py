@@ -134,6 +134,10 @@ class Work(Follower):
             return None
         return self._why_none(need, f"do anything with {tool.server.name}")
 
+    def comes_back(self, tool: RegisteredTool) -> bool:
+        need = f"{SERVER}{tool.server.name}"
+        return not self._able(need) and bool(self._could(need))
+
     def is_there(self, device: str) -> bool:
         return any(other.here == device for other in self._devices.live())
 
@@ -199,11 +203,15 @@ class Work(Follower):
         return sorted(found, key=lambda device: order.index(device.here))
 
     def _why_none(self, need: str, what: str) -> str:
-        could = [d.name for d in self._devices.others() if d.takes_work and need in d.can]
+        could = self._could(need)
         if not could:
             return f"none of your other devices can {what}"
         names = " or ".join(f"“{name}”" for name in could)
         return f"only {names} can do that, and it isn't there"
+
+    def _could(self, need: str) -> list[str]:
+        """The devices that can do it when they are there, by name."""
+        return [d.name for d in self._devices.others() if d.takes_work and need in d.can]
 
     # Agent runs that this device can't do
 
@@ -219,14 +227,18 @@ class Work(Follower):
         if (name := (await self._give_out()).get(run["id"])) is not None:
             return f"It runs on “{name}”. You hear when it is ready."
         agent: Agent = action.arguments["agent"]
-        could = [d.name for d in self._devices.others() if d.takes_work and agent in d.can]
+        could = self._could(agent)
         if not could:
             return (
                 f"It waits: none of your devices has {NAMES[agent]}. It starts by itself if "
                 "one does within a week."
             )
         names = " or ".join(f"“{name}”" for name in could)
-        return f"It waits for {names}, and starts by itself. You hear when it is ready."
+        # Only this device hands it out: what the agent is told stays here until then.
+        return (
+            f"It waits for {names}, and starts by itself once Groot is open there and here at "
+            "the same time. You hear when it is ready."
+        )
 
     async def waiting(self) -> list[WaitingRun]:
         """The runs that wait for a device, whichever it was that they were proposed on."""

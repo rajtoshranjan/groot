@@ -14,14 +14,15 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from groot.domain.mail import MailMessage, TriagedMail, Verdict
+from groot.domain.mail_text import CODE_TALK_ABROAD, hide_codes
 from groot.errors import ConfigError
 
 # Defence in depth behind your Gmail filters: these never reach the model, even
 # if a filter forwards them by mistake.
 SENSITIVE_SUBJECT = re.compile(
-    r"\b(verification code|one[- ]time (pass)?code|otp|passcode|password reset|"
+    r"\b(verification code|one[- ]time (pass)?(code|word)|otp|passcode|password reset|"
     r"reset your password|security code|sign[- ]in code|login code|2fa|"
-    r"two[- ]factor)\b",
+    rf"two[- ]factor)\b|(?<!\w)(?:{CODE_TALK_ABROAD})(?!\w)",
     re.IGNORECASE,
 )
 
@@ -70,7 +71,8 @@ class MailRulebook:
     rules: tuple[MailRule, ...] = ()
 
     def classify(self, message: MailMessage) -> TriagedMail:
-        if SENSITIVE_SUBJECT.search(message.subject):
+        subject = message.subject
+        if SENSITIVE_SUBJECT.search(subject) or hide_codes(subject) != subject:
             return TriagedMail(message=message, verdict=Verdict.IGNORE, rule="sensitive")
         for rule in self.rules:
             if rule.matches(message):

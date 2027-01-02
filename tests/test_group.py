@@ -12,6 +12,7 @@ from groot.bootstrap import Synced, make_databases
 from groot.cli import _parser, cmd_serve
 from groot.config import Settings
 from groot.core.group import Group
+from groot.core.lost import Lost
 from groot.core.restarts import Restarts
 from groot.settings_catalog import change
 from groot.storage.synced import TABLES, synced_databases
@@ -157,9 +158,21 @@ def test_the_service_starts_again_in_its_own_process(
     assert started == ([[sys.executable, "groot", "serve"]] if again else [])
 
 
+async def end_sign_ins() -> Lost:
+    return Lost(sign_in_again=["ChatGPT"])
+
+
 def group(home: Home) -> Group:
     others: Any = SimpleNamespace()
-    return Group(home.devices, home.sync, home.master, others, Restarts(), others)
+    return Group(
+        home.devices,
+        home.sync,
+        home.master,
+        others,
+        Restarts(),
+        end_sign_ins=end_sign_ins,
+        borrowed=lambda: "",
+    )
 
 
 async def test_a_code_the_user_was_shown_is_not_lost_to_a_restart(tmp_path: Path) -> None:
@@ -191,3 +204,28 @@ async def test_no_restart_cuts_off_a_device_that_is_joining(tmp_path: Path) -> N
         joining.cancel()
         await asyncio.wait({joining})
         assert not group(phone).busy()
+
+
+@pytest.mark.parametrize(
+    ("lost", "left"),
+    [
+        (False, Lost()),
+        (
+            True,
+            Lost(
+                sign_in_again=["ChatGPT"],
+                change=["sign-ins made for phone alone, if there are any"],
+            ),
+        ),
+    ],
+)
+@pytest.mark.parametrize("never_lead", [{"phone"}, set()])
+async def test_a_lost_device_still_has_the_sign_ins_made_on_it(
+    tmp_path: Path, lost: bool, left: Lost, never_lead: set[str]
+) -> None:
+    async with homes(tmp_path, "pc", "phone", never_lead=never_lead) as (pc, phone):
+        # Act
+        told = await group(pc).remove(await phone.devices.id(), lost=lost)
+
+        # Assert
+        assert told == left

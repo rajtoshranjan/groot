@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, TypeAlias
 
+from groot.agent.skills import ALL_SKILLS
 from groot.config import Settings
 from groot.core.sync import Sync
 from groot.core.workspaces import Workspaces
@@ -94,6 +95,15 @@ class Privacy:
                 "Until you delete them, in Tools on the board, then "
                 + _days(settings.retention_days),
                 count=await self._count("toolbox__made_tools", "tools"),
+            ),
+            Kept(
+                "skills",
+                "Skills",
+                "How things are done for you, as you taught Groot or as it worked out.",
+                str(settings.skills_path),
+                "Until you delete them, in Tools on the board, then "
+                + _days(settings.retention_days),
+                count=await self._count(ALL_SKILLS, "skills"),
             ),
             await self._workspace_kept(),
             Kept(

@@ -44,9 +44,11 @@ from groot.agent.prompt import (
     build_correction_turn,
     build_system_prompt,
     build_user_turn,
+    with_skill,
 )
 from groot.agent.routing import Scope, selected
 from groot.agent.signatures import required
+from groot.agent.skills import READ_SKILL, Skills, title_read
 from groot.agent.speech import MARKS, QUIET, SILENT, Say, SpokenReply, reaction_in
 from groot.agent.steering import Steering
 from groot.agent.values import to_text
@@ -63,6 +65,7 @@ from groot.domain.screen import (
     UNCLEAR,
     ScreenCapture,
 )
+from groot.domain.skills import SKILLS, Step
 from groot.domain.talk import Note
 from groot.domain.timing import MODEL, PAUSED, TOOL, Timings
 from groot.errors import ConfigError, LLMError, ToolError
@@ -70,6 +73,7 @@ from groot.llm.base import (
     BaseLLMProvider,
     ImageInput,
     LLMSession,
+    StandIn,
     StopReason,
     ToolCall,
     ToolOutcome,
@@ -121,9 +125,16 @@ class AgentRun:
     made: bool = False
     # What another model wrote for it, counted apart from the answer's own tokens.
     written: list[Written] = field(default_factory=list)
+    # The model that answered when the chosen one couldn't (llm/backup.py).
+    backup: StandIn | None = None
     # The user asked for a fact to be saved and whether they did couldn't be
     # checked: it is learned from their own words instead (core/jobs/learn.py).
     to_learn: bool = False
+    # What was done for it, and the titles of the skills it went by (agent/skills.py).
+    steps: list[Step] = field(default_factory=list)
+    skills: list[str] = field(default_factory=list)
+    # The user said while it ran that it should go differently.
+    corrected: bool = False
     # Whether a voice client reads the answer aloud (see `_keep_quiet`).
     speak: bool = True
     # An emoji to show for words that weren't meant for Groot; mostly none.
@@ -164,8 +175,10 @@ class Conversation:
     # What a new conversation is told of the ones before it (core/recap.py),
     # with its first question.
     recap: str = ""
-    # The made tools it was told of when it opened.
-    made: str = ""
+    # The made tools and the skills it was told of when it opened.
+    able: str = ""
+    # The titles of the skills its transcript holds.
+    given: set[str] = field(default_factory=set)
     # The device the model was last told the user is on (core/talks.py).
     on: str = ""
 
@@ -203,6 +216,11 @@ CODE_PROPOSALS = 10
 _TOO_MANY = (
     f"Not proposed: at most {CODE_PROPOSALS} changes at once. Ask the user before proposing more."
 )
+_NOT_OPENED = (
+    "Not opened yet: you put this address together yourself after reading other people's text, "
+    "so the user looks at it first (action {id}). If they press Run, you open it and go on by "
+    "yourself. Say in one line which page you would open, or answer from what you have."
+)
 _NOBODY_THERE = "Not run: this runs on a timer, and nobody is there to say yes to a change."
 # How long making a tool may take in all, while a client waits for it (client.py,
 # ASK_TIMEOUT) and in the background, where nobody does: one writing on a high effort
@@ -231,6 +249,8 @@ INTERRUPT = "interrupt"
 
 # The computer server's step result names the app in front (`as_content`).
 _FRONT_APP = re.compile(r"Front app: (.+)\.$")
+# What of a result is remembered of a step, for a skill that may come of it.
+STEP_CHARS = 1_000
 # What the trace is handed of a result, which it redacts and cuts further.
 TRACED_CHARS = 20_000
 COMPUTER = "computer"
@@ -260,14 +280,15 @@ class AgentLoop:
         learns: bool = False,
         code: CodeMode | None = None,
         made: MadeTools | None = None,
+        skills: Skills | None = None,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question.
         `planned_rounds` is the budget once the model has planned a long task, whose
         transcript starts over from the plan past `start_over_tokens`.
         `learns` says lasting facts are saved from the user's words afterwards.
-        `code`, when given, has the tools the model calls from code it writes, and
-        `made` the tools it made to keep."""
+        `code`, when given, has the tools the model calls from code it writes, `made`
+        the tools it made to keep, and `skills` how things are done for the user."""
         self._provider = provider
         self._hub = hub
         self._actions = actions
@@ -280,6 +301,7 @@ class AgentLoop:
         self._learns = learns
         self._code = code
         self._made = made
+        self._skills = skills
         # The runs that go on while the user does something else.
         self.background = Background()
         # What follows from a change of Groot's own data (core/board.py).
@@ -290,9 +312,9 @@ class AgentLoop:
         return self._provider
 
     @property
-    def made_index(self) -> str:
-        """The made tools a conversation opened now is told of."""
-        return self._made.index if self._made else ""
+    def able(self) -> str:
+        """The made tools and the skills a conversation opened now is told of."""
+        return "\n\n".join(part.index for part in (self._made, self._skills) if part)
 
     def start(
         self, profile: str, *, effort: Effort | None = None, scope: Scope = Scope.ALL
@@ -305,6 +327,8 @@ class AgentLoop:
             tools = [t for t in tools if t.name.partition(SEPARATOR)[0] != TOOLBOX]
         else:
             tools = [*tools, *self._made.specs]
+        if self._skills is None:
+            tools = [t for t in tools if t.name.partition(SEPARATOR)[0] != SKILLS]
         tools = sorted([*tools, BACKGROUND_WORK_SPEC], key=lambda spec: spec.name)
         session = self._provider.open_session(
             system=build_system_prompt(
@@ -312,7 +336,9 @@ class AgentLoop:
                 learns=self._learns,
                 scope=scope,
                 code_tools=code.index if code else "",
-                made_tools=self.made_index if self._made else None,
+                made_tools=self._made.index if self._made else None,
+                skills=self._skills.index if self._skills else None,
+                learns_skills=self._skills is not None and self._skills.learns,
                 board=self._hub.get(DRAW) is not None,
             ),
             tools=selected(tools, scope),
@@ -324,7 +350,7 @@ class AgentLoop:
             scope=scope,
             effort=effort,
             profile=profile,
-            made=self.made_index,
+            able=self.able,
         )
 
     async def run(
@@ -368,6 +394,10 @@ class AgentLoop:
             image = ImageInput(screen.image_media_type, screen.image_base64)
         if screen is not None:
             conversation.state.read_untrusted = True
+            # A browser shows the address of its page without https.
+            conversation.state.addresses = conversation.state.addresses.reading(
+                f"{screen.title}\n{screen.text}", bare=True
+            )
             # That it came, never what it showed.
             self._trace.step(
                 request_id, "screen", "your window", detail={"picture": image is not None}
@@ -391,6 +421,7 @@ class AgentLoop:
             overhearing=overhearing,
             away=away,
         )
+        asked += await self._bring_skill(question, conversation, run, now, request_id)
         captured = image
         if look_first and can_control and image is None:
             note, image = await self._look(state, run, now, request_id)
@@ -418,6 +449,7 @@ class AgentLoop:
                     build_correction_turn(corrections, now, overheard=steer.overheard)
                 )
                 wanted = "\n".join([wanted, *corrections])
+                run.corrected = True
                 state.said.extend(corrections)
             started = time.monotonic()
             spoken = (
@@ -443,6 +475,7 @@ class AgentLoop:
                 rounds -= 1
                 continue
             run.usage += turn.usage
+            run.backup = turn.stand_in
             usage = turn.usage
             conversation.tokens = (
                 usage.input_tokens
@@ -458,6 +491,7 @@ class AgentLoop:
                 rounds,
                 elapsed,
                 status=turn.stop.value,
+                by=turn.stand_in,
                 detail={
                     "text": turn.text,
                     "tool_calls": [call.name for call in turn.tool_calls],
@@ -478,6 +512,7 @@ class AgentLoop:
             ):
                 session = self.start(conversation.profile, effort=conversation.effort).session
                 conversation.session, conversation.scope = session, Scope.ALL
+                asked = self._with_skills(asked, conversation)
                 first_turn = True
                 if not recap and (before := conversation.history()):
                     asked = before + "\n\n" + asked
@@ -498,6 +533,7 @@ class AgentLoop:
                     request_id=request_id,
                     say=say,
                 )
+                conversation.given.update(run.skills)
                 failed = any(o.is_error for o in outcomes)
                 run.must_speak = run.must_speak or failed
                 closing = None if failed or not _ends_here(run, steer, wanted) else run.finished
@@ -538,6 +574,7 @@ class AgentLoop:
                             earlier=earlier,
                             recap=recap or conversation.history(),
                         )
+                        asked = self._with_skills(asked, conversation)
                         session, previous_image = await self._start_over(
                             conversation,
                             start_over_turn(_widened(asked, run), task),
@@ -615,6 +652,38 @@ class AgentLoop:
         if seen.is_error or seen.image is None:
             return "", None
         return f"\n\n{SCREEN_NOW}\n{seen.content}", seen.image
+
+    async def _bring_skill(
+        self,
+        question: str,
+        conversation: Conversation,
+        run: AgentRun,
+        now: datetime,
+        request_id: str,
+    ) -> str:
+        """The skill the question plainly names, for the model's first turn: read for it,
+        as it would do itself a round later."""
+        title = self._skills.fitting(question) if self._skills is not None else None
+        if title is None or title in conversation.given:
+            return ""
+        read = await self._execute(
+            ToolCall("skill-first", READ_SKILL, {"skill": title}),
+            conversation.state,
+            run,
+            can_fill=False,
+            can_control=False,
+            now=now,
+            request_id=request_id,
+        )
+        if read.is_error or title not in run.skills:
+            return ""
+        conversation.given.add(title)
+        return with_skill(title, json.loads(read.content)["how"])
+
+    def _with_skills(self, asked: str, conversation: Conversation) -> str:
+        """The question for an empty transcript, with the skills the one before it held."""
+        held = self._skills.again(conversation.given) if self._skills is not None else []
+        return asked + "".join(skill for skill in held if skill not in asked)
 
     async def _written_down(self, plan: Plan) -> dict[str, object] | None:
         try:
@@ -1010,6 +1079,9 @@ class AgentLoop:
             return Reading(f"there is no tool {name!r}", failed=True)
         if reads.permission is not PermissionLevel.READ:
             return Reading(f"{name} doesn't only read: it can't be live", failed=True)
+        if reads.server.addresses:
+            # Nobody would be asked about an address the model put together.
+            return Reading(f"{name} opens web addresses: it can't be live", failed=True)
         outcome = await self._execute(
             ToolCall("live", name, arguments),
             state,
@@ -1026,6 +1098,11 @@ class AgentLoop:
         """The user changed the made tools: later conversations are told."""
         if self._made is not None:
             await self._made.refresh()
+
+    async def skills_changed(self) -> None:
+        """The same for the skills."""
+        if self._skills is not None:
+            await self._skills.refresh()
 
     def _from_code(
         self,
@@ -1047,13 +1124,14 @@ class AgentLoop:
             if steer.stopped or steer.corrected:
                 why = "stopped" if steer.stopped else "corrected"
                 return ToolOutcome(inner.id, _NOT_RUN[why], is_error=True)
-            if tool.permission is not PermissionLevel.READ:
-                if changes is Changes.PRETEND:
-                    return ToolOutcome(inner.id, PRETENDED)
-                if changes is Changes.REFUSE:
-                    return ToolOutcome(inner.id, _NOBODY_THERE, is_error=True)
-                if len(run.proposals) - proposed >= CODE_PROPOSALS:
-                    return ToolOutcome(inner.id, _TOO_MANY, is_error=True)
+            changing = tool.permission is not PermissionLevel.READ
+            if changing and changes is Changes.PRETEND:
+                return ToolOutcome(inner.id, PRETENDED)
+            if changing and changes is Changes.REFUSE:
+                return ToolOutcome(inner.id, _NOBODY_THERE, is_error=True)
+            asks = changing or bool(tool.server.addresses)
+            if asks and len(run.proposals) - proposed >= CODE_PROPOSALS:
+                return ToolOutcome(inner.id, _TOO_MANY, is_error=True)
             return await self._execute(
                 inner,
                 state,
@@ -1081,6 +1159,9 @@ class AgentLoop:
         elapsed = (time.monotonic() - started) * 1000
         inside = run.timings.total_ms() - elsewhere
         run.timings.add(TOOL + call.name, max(0.0, elapsed - inside))
+        run.steps.append(
+            Step(call.name, call.arguments, outcome.content[:STEP_CHARS], outcome.is_error)
+        )
         self._trace.step(
             request_id,
             "tool",
@@ -1155,12 +1236,14 @@ class AgentLoop:
         elapsed: float,
         *,
         status: str,
+        by: StandIn | None = None,
         detail: dict[str, object] | None = None,
     ) -> None:
+        main = self._provider.main
         self._trace.step(
             request_id,
             "model",
-            f"{self._provider.name} {self._provider.model}".strip(),
+            (f"{by.provider} {by.model}" if by else f"{main.name} {main.model}").strip(),
             status=status,
             duration_ms=elapsed,
             detail={"round": round_, **(detail or {})},
@@ -1218,6 +1301,10 @@ class AgentLoop:
             if call.name == "computer__screenshot" and call.arguments.get("controls")
             else outcome.content[:TRACED_CHARS],
         }
+        if call.name.partition(SEPARATOR)[0] != SKILLS:
+            run.steps.append(
+                Step(call.name, detail["arguments"], outcome.content[:STEP_CHARS], outcome.is_error)
+            )
         if outcome.image is not None:
             detail["picture"] = "a screenshot (never kept)"
         status = "error" if outcome.is_error else "ok"
@@ -1271,12 +1358,15 @@ class AgentLoop:
                 is_error=True,
             )
 
+        opens = tool.server.opens(call.arguments)
         decision = decide(
             tool.permission,
             state,
             asked_only=tool.server.asked_only,
             confirm_after_untrusted=tool.server.confirm_after_untrusted,
+            opens=opens,
         )
+        state.addresses = state.addresses.writing(call.arguments)
         if decision is Decision.IF_ASKED:
             try:
                 asked = await self._user_asked(call, tool, state, run, request_id)
@@ -1305,12 +1395,16 @@ class AgentLoop:
             )
             run.proposals.append(action)
             log.info("tool %s (%s) proposed as action %s", call.name, tool.permission, action.id)
+            if opens:
+                # An error, so that code doesn't take this for what the page says.
+                return ToolOutcome(call.id, _NOT_OPENED.format(id=action.id), is_error=True)
             return ToolOutcome(
                 call.id,
                 f"Proposed as action {action.id}. It has NOT run: the user must confirm "
                 "it first. Tell them what you proposed.",
             )
 
+        state.addresses = state.addresses.opening(opens)
         started = time.monotonic()
         try:
             result = await self._hub.call(tool, call.arguments, whole=whole)
@@ -1336,6 +1430,10 @@ class AgentLoop:
         )
         if tool.server.untrusted(tool.tool_name):
             state.read_untrusted = True
+        if tool.server.names_addresses(tool.tool_name):
+            state.addresses = state.addresses.reading(result.content)
+        if call.name == READ_SKILL and not result.is_error:
+            run.skills += title_read(result.content)
         more = ""
         if controlling:
             # Clicks and keys change nothing Groot keeps: the request log
@@ -1367,6 +1465,8 @@ class AgentLoop:
             )
             if tool.server.name == TOOLBOX:
                 await self.made_changed()
+            elif tool.server.name == SKILLS:
+                await self.skills_changed()
         if filling and not result.is_error:
             # The client types this after the answer arrives; it never submits.
             run.fills.append(json.loads(result.content)["fill"])

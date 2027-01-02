@@ -43,6 +43,8 @@ by typing, from a Mac, Linux, an Android phone, a terminal, or any phone through
 | **A whiteboard** | "Chart what I spent" "Keep my to-dos on the board" | [Whiteboard](docs/board.md) |
 | **Other services** | Jira, Slack, GitHub, web search or any MCP server | [MCP servers](docs/mcp-servers.md) |
 | **Tools it makes itself** | "Tell me when the visa page changes" | [Made tools](docs/made-tools.md) |
+| **Web pages** | "What does this article say about…" "Sum up this video" | [Web pages](docs/web-pages.md) |
+| **Skills it learns** | "From now on, start my reports with the numbers" | [Skills](docs/skills.md) |
 
 The [feature reference](docs/features.md) covers everything, including
 [what each client can do](docs/features.md#22-what-each-client-can-do).
@@ -141,7 +143,7 @@ Read more: [your data](docs/features.md#17-your-data) ·
 | | |
 | --- | --- |
 | **Set up** | [Setup](docs/setup.md) · [Google](docs/google-setup.md) · [Mac helper and voice](docs/voice.md) · [Discord](docs/discord.md) · [Linux](docs/linux.md) · [Android](docs/android.md) · [Your devices](docs/devices.md) · [Always-on box](docs/always-on.md) · [Claude plan (OCP)](docs/ocp.md) |
-| **Use** | [Features](docs/features.md) · [Commands](docs/features.md#14-command-line-groot) · [Mail rules](docs/mail.md) · [Events and email](docs/events-and-email.md) · [Calendar holds](docs/holds.md) · [Mac control](docs/control.md) · [Notebook](docs/workspace.md) · [MCP servers](docs/mcp-servers.md) · [Made tools](docs/made-tools.md) · [Whiteboard](docs/board.md) |
+| **Use** | [Features](docs/features.md) · [Commands](docs/features.md#14-command-line-groot) · [Mail rules](docs/mail.md) · [Events and email](docs/events-and-email.md) · [Calendar holds](docs/holds.md) · [Mac control](docs/control.md) · [Notebook](docs/workspace.md) · [MCP servers](docs/mcp-servers.md) · [Made tools](docs/made-tools.md) · [Skills](docs/skills.md) · [Web pages](docs/web-pages.md) · [Whiteboard](docs/board.md) |
 | **Tune** | [Every setting](docs/features.md#19-every-setting) · [Choosing a model](docs/model-comparison.md) · [Performance and tokens](docs/performance.md) · [Code mode](docs/code-mode.md) |
 | **Build** | [Architecture](docs/architecture.md) · [Design](docs/design.md) · [HTTP API](docs/features.md#15-http-api) · [Contributing](CONTRIBUTING.md) · [Agent guidelines](AGENTS.md) |
 

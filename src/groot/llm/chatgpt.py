@@ -27,7 +27,7 @@ from websockets.exceptions import WebSocketException
 
 from groot.config import Effort, Settings
 from groot.domain.signins import LeftToTheService, Renewals
-from groot.errors import AuthError, LLMError
+from groot.errors import AuthError, LLMError, ModelUnavailable
 from groot.llm.base import (
     SCREENSHOT_LIMIT,
     SCREENSHOT_REMOVED,
@@ -49,10 +49,12 @@ from groot.llm.chatgpt_connection import (
     KeptConnection,
 )
 from groot.llm.openai import (
+    adopted,
     load_openai,
     mapped_errors,
     read_stream,
     response_usage,
+    stream_error,
     to_model_turn,
     to_tool_param,
 )
@@ -268,15 +270,15 @@ def _plan_errors() -> Iterator[None]:
     try:
         yield
     except AuthError as exc:
-        raise LLMError(str(exc)) from exc
+        raise ModelUnavailable(str(exc)) from exc
     except openai.RateLimitError as exc:
         if exc.code == PLAN_LIMIT_CODE:
-            raise LLMError(PLAN_LIMIT) from exc
+            raise ModelUnavailable(PLAN_LIMIT) from exc
         raise
     except openai.APIError as exc:
         if isinstance(exc, openai.APIStatusError | openai.APIConnectionError):
             raise
-        raise LLMError(f"{SERVICE} error: {exc.message}") from exc
+        raise stream_error(f"{SERVICE} error: {exc.message}", exc.code) from exc
 
 
 class ChatGPTSession(LLMSession):
@@ -428,6 +430,9 @@ class ChatGPTSession(LLMSession):
             for item in response.output
         )
         return to_model_turn(response)
+
+    def adopt(self, turn: ModelTurn) -> None:
+        self._input.extend(adopted(turn))
 
     def transcript(self) -> list[dict[str, Any]]:
         said: list[dict[str, Any]] = without_pictures(self._input, text_type="input_text")

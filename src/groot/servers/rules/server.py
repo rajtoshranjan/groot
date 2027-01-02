@@ -11,10 +11,12 @@ from mcp.server.mcpserver import MCPServer
 
 from groot.domain.calendar import CalendarSource, CalendarWriter, HoldCalendar
 from groot.domain.mail import MailSender, MailSource
+from groot.servers.refusals import AskingServer
 from groot.servers.rules.calendar_tools import register_calendar_tools
 from groot.servers.rules.event_tools import register_event_tools
 from groot.servers.rules.hold_tools import register_hold_tools
 from groot.servers.rules.mail_tools import register_mail_tools
+from groot.servers.rules.read_tools import register_read_tools
 from groot.servers.rules.send_tools import register_send_tools
 from groot.servers.rules.watch import register_watch_tool
 
@@ -28,19 +30,23 @@ def build_server(
     holds: HoldCalendar | None = None,
     events: CalendarWriter | None = None,
     sender: MailSender | None = None,
+    whole_mail: bool = True,
 ) -> MCPServer:
-    server = MCPServer(
+    """`whole_mail`: whether a message may be opened, or only listed."""
+    server = AskingServer(
         "rules",
         instructions="Your calendar and mail, filtered through your rulebook. Times are local.",
     )
     register_calendar_tools(server, calendar, tz)
     register_watch_tool(server, calendar, tz)
     if mail is not None and rulebook_path is not None:
-        register_mail_tools(server, mail, rulebook_path, tz)
+        register_mail_tools(server, mail, rulebook_path, tz, whole=whole_mail)
+        if whole_mail:
+            register_read_tools(server, mail, rulebook_path)
     if holds is not None:
         register_hold_tools(server, holds, tz)
     if events is not None:
         register_event_tools(server, events, tz)
-    if sender is not None:
-        register_send_tools(server, sender)
+    if sender is not None and mail is not None and rulebook_path is not None:
+        register_send_tools(server, sender, mail, rulebook_path)
     return server

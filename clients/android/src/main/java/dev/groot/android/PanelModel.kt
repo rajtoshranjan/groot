@@ -38,13 +38,15 @@ sealed interface PanelMode {
     val hasField get() = this !is Review && this !is Running && this !is Result
 }
 
-/** An answer, and what came with it. */
-class Answer(val question: String, val text: String, val waiting: List<Proposal>)
+/** An answer, and what came with it. `note` is what to know beside it: that another model answered. */
+class Answer(val question: String, val text: String, val note: String, val waiting: List<Proposal>)
 
 /** What the service says to a question. */
 class Reply(sent: JSONObject) {
     val text = sent.text("answer")
     val proposals = sent.objects("proposals").map(::Proposal)
+    /** About how it was answered: shown under it, never said aloud. */
+    val note = sent.text("note")
     /** False when there is nothing to say aloud. */
     val speak = sent.optBoolean("speak", true)
     val isDone = sent.text("outcome") == "ok"
@@ -140,7 +142,7 @@ class PanelModel(private val app: GrootApp) {
             return
         }
         seedling.state = SeedlingState.IDLE
-        mode = PanelMode.Answered(Answer(mine.question, reply.text, reply.proposals))
+        mode = PanelMode.Answered(Answer(mine.question, reply.text, reply.note, reply.proposals))
         // Of work that goes on, how it ended is told: one notification is enough.
         if (!app.isVisible && !reply.goesOn) Notices.answer(mine.question, reply.text)
         if (mine.isSpoken && reply.speak && Choices.spokenResponses) say(reply.text)
@@ -231,7 +233,7 @@ class PanelModel(private val app: GrootApp) {
     /** Runs or rejects a reviewed write, exactly as it was shown. */
     fun decide(proposal: Proposal, run: Boolean) {
         waiting = waiting.filter { it.id != proposal.id }
-        mode = PanelMode.Running(if (run) "Running it…" else "Rejecting it…")
+        mode = PanelMode.Running(if (!run) "Rejecting it…" else if (proposal.opensAddress) "Opening it…" else "Running it…")
         seedling.state = SeedlingState.THINKING
         app.scope.launch {
             val output = Awake.during {
@@ -313,7 +315,7 @@ class PanelModel(private val app: GrootApp) {
     private fun finished(reply: Reply, question: String) {
         // Some may have been decided by now.
         val open = reply.proposals.filter { asked -> waiting.any { it.id == asked.id } }
-        val answered = PanelMode.Answered(Answer(question, reply.text, open))
+        val answered = PanelMode.Answered(Answer(question, reply.text, reply.note, open))
         if (!app.isVisible) Notices.answer(question, reply.text)
         if (isInUse) later.add(answered) else mode = answered
     }

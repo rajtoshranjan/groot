@@ -17,7 +17,8 @@ You press **Run** once. Tomorrow, "and the euro?" is answered at once.
 | Use Groot's own tools (calendar, to-dos, servers you added) under their usual rules | Click or type on your Mac, or call another made tool |
 | Run for 30 seconds of its own computing, 90 in all | Run other programs or install packages |
 
-For something that needs a sign-in, add an [MCP server](mcp-servers.md).
+For something that needs a sign-in, add an [MCP server](mcp-servers.md). To read a page once, Groot
+[opens it](web-pages.md) without making a tool; a script can't use that way, only its own approved websites.
 
 ## Who writes them
 

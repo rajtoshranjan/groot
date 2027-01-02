@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -67,7 +68,7 @@ abstract class ReportingModel {
 
     /** Runs one command: `doing` while it goes, then `done`, or what went wrong. */
     protected suspend fun change(
-        vararg command: String, input: String = "", doing: String = "", done: (Groot.Output) -> String,
+        vararg command: String, input: String? = null, doing: String = "", done: (Groot.Output) -> String,
     ): Boolean {
         busy = true
         failed = false
@@ -162,12 +163,14 @@ fun LibraryHeading(title: String, count: Int = 0, trailing: (@Composable RowScop
 fun LibraryRows(content: @Composable ColumnScope.() -> Unit) = Column(Modifier.onSheet(), content = content)
 
 @Composable
-fun LibraryRow(icon: ImageVector, title: String, detail: String, open: () -> Unit) = Row(
+fun LibraryRow(
+    icon: ImageVector, title: String, detail: String, tint: Color = Palette.current.accent, open: () -> Unit,
+) = Row(
     Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = open)
         .padding(horizontal = 14.dp, vertical = 9.dp),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
-    Symbol(icon, Palette.current.accent, 19.dp)
+    Symbol(icon, tint, 19.dp)
     Column(Modifier.weight(1f), Arrangement.spacedBy(1.dp)) {
         Text(title, style = Typeface.body, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (detail.isNotEmpty()) Detail(detail, maxLines = 2)

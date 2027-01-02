@@ -6,8 +6,8 @@ prompt cache.
 """
 
 from groot.agent.routing import Scope
+from groot.domain.words import topic_words
 from groot.memory.profile import fact_of, learned_lines
-from groot.storage.journal import topic_words
 
 # Keep durable preferences and facts that matter across a category of requests.
 _COMMON = {"prefers", "prefer", "always", "never", "language", "timezone", "name"}

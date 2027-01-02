@@ -81,7 +81,7 @@ fun BoardContent(model: BoardModel) = when (model.section) {
     BoardSection.BOARD -> Cards(model)
     BoardSection.TODAY -> TodayView(model.today)
     BoardSection.NOTEBOOK -> NotebookView(model.notebook) { model.question = it }
-    BoardSection.TOOLS -> ToolsView(model.tools, model.activity.outputs)
+    BoardSection.TOOLS -> ToolsView(model.tools, model.skills, model.activity.outputs)
     BoardSection.ACTIVITY -> ActivityView(model.activity)
 }
 
@@ -118,7 +118,7 @@ fun BoardNotice(model: BoardModel) {
             }
         }
         model.section == BoardSection.NOTEBOOK -> NotebookNotice(model.notebook)
-        model.section == BoardSection.TOOLS -> ToolsNotice(model.tools)
+        model.section == BoardSection.TOOLS -> ToolsNotice(model.tools, model.skills)
     }
 }
 

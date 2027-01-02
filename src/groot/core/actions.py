@@ -1,4 +1,4 @@
-"""Confirming or rejecting a proposed write.
+"""Confirming or rejecting a proposed write, or a web address the model put together.
 
 A confirmed action runs exactly as stored: the model is not asked again, so
 what you saw is what runs.
@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TypeAlias
 
+from groot.agent.code_run import HANDS_ON
 from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.core.devices import Devices
 from groot.domain.devices import Device, Message
@@ -23,18 +24,14 @@ from groot.domain.permissions import PermissionLevel
 from groot.errors import DeviceError, GrootError, ToolError
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
 from groot.storage.trace import NO_TRACE, Trace
-from groot.tools.hub import ToolHub
+from groot.tools.hub import RegisteredTool, ToolHub
 
 DECIDE = "decide"
-# How long another device may take to run what the user said yes to.
+# How long another device may take to run what the user said yes to. Once a page is open,
+# the question it was for is answered too: that may take as long as any question.
 DECIDE_SECONDS = 150.0
-# What the agent loop does at once or not at all, so no proposal can be for it; and the only
-# internal tools it proposes.
-NEVER_PROPOSED = (
-    PermissionLevel.READ,
-    PermissionLevel.LOCAL_INPUT,
-    PermissionLevel.LOCAL_CONTROL,
-)
+OPEN_SECONDS = 1800.0
+# The only internal tools the agent loop proposes.
 SAVES = (SAVE_TOOL, SAVE_TOOL_WITH_ACCESS)
 
 
@@ -47,6 +44,21 @@ class ActionResult:
     action: PendingAction
     status: ActionStatus
     output: str
+
+
+def may_be_proposed(tool: RegisteredTool) -> bool:
+    """False for what the agent loop does at once or not at all."""
+    if tool.internal:
+        return tool.spec.name in SAVES
+    if tool.permission is PermissionLevel.READ:
+        return bool(tool.server.addresses)
+    return tool.permission not in HANDS_ON
+
+
+def waiting_line(count: int) -> str:
+    """Said where the user can't be shown the cards themselves."""
+    what = "1 thing waits" if count == 1 else f"{count} things wait"
+    return f"{what} for your yes: see Actions."
 
 
 # What follows a confirmed action that worked: given the action, what its tool said
@@ -104,7 +116,7 @@ class ActionExecutor:
             raise ActionError(f"{missing}. It waits here for your yes")
         if not self._store.decide(action.id, ActionStatus.EXECUTING, now):
             raise ActionError(f"action {action.id} was decided by another request")
-        started = time.monotonic()
+        started, kept = time.monotonic(), None
         try:
             result = await self._hub.call(tool, action.arguments, confirmed=action.id)
         except ToolError as exc:
@@ -112,6 +124,9 @@ class ActionExecutor:
         else:
             status = ActionStatus.FAILED if result.is_error else ActionStatus.EXECUTED
             output = result.content
+            if tool.permission is PermissionLevel.READ:
+                # A page, and the answer that came of it: not for the list of proposals.
+                kept = ""
             follow = self._then.get(action.tool)
             if follow is not None and status is ActionStatus.EXECUTED:
                 output = await follow(action, output, now)
@@ -120,6 +135,7 @@ class ActionExecutor:
             status,
             now,
             output,
+            kept=kept,
             expected=ActionStatus.EXECUTING,
             elapsed=(time.monotonic() - started) * 1000,
         )
@@ -154,8 +170,7 @@ class ActionExecutor:
         if (
             tool is None
             or tool.permission is not action.permission
-            or tool.permission in NEVER_PROPOSED
-            or (tool.internal and tool.spec.name not in SAVES)
+            or not may_be_proposed(tool)
             or self._hub.missing(tool) is not None
         ):
             raise ActionError(f"only {self._name(action)} can do this, and it isn't there")
@@ -179,7 +194,10 @@ class ActionExecutor:
         if self._devices is None or maker is None:
             raise DeviceError("it isn't there")
         asked = {"ask": DECIDE, "id": action.id, "yes": yes}
-        reply = await self._devices.ask(maker.id, asked, wait=DECIDE_SECONDS)
+        opens = action.permission is PermissionLevel.READ
+        reply = await self._devices.ask(
+            maker.id, asked, wait=OPEN_SECONDS if opens else DECIDE_SECONDS
+        )
         if error := reply.get("error"):
             raise ActionError(str(error))
         try:
@@ -226,10 +244,13 @@ class ActionExecutor:
         now: datetime,
         output: str,
         *,
+        kept: str | None = None,
         expected: ActionStatus = ActionStatus.PENDING,
         elapsed: float | None = None,
     ) -> ActionResult:
-        if not self._store.decide(action.id, status, now, output, expected=expected):
+        """`kept`: what is written down of the output, if not all of it."""
+        written = output if kept is None else kept
+        if not self._store.decide(action.id, status, now, written, expected=expected):
             raise ActionError(f"action {action.id} was decided by another request")
         # On the timeline of the question that proposed it.
         self._trace.step(

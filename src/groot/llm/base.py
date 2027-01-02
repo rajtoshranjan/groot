@@ -7,14 +7,14 @@ LLMSession so the loop never sees vendor message shapes.
 
 import copy
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, ClassVar, Literal, Self
 
 from groot.config import Effort, Settings
 from groot.domain.signins import Renewals
-from groot.errors import LLMError
+from groot.errors import LLMError, ModelUnavailable
 
 
 @dataclass(frozen=True)
@@ -65,6 +65,8 @@ class ToolOutcome:
 SCREENSHOT_LIMIT = 12
 SCREENSHOTS_KEPT = 3
 SCREENSHOT_REMOVED = "[An earlier screenshot, removed to save space.]"
+# In place of a reply without words, which not every service takes.
+NO_WORDS = "[No words.]"
 # Pictures aren't sent between the user's devices.
 PICTURE_ELSEWHERE = "[A picture seen on the user's other device. It isn't here.]"
 _PICTURES = frozenset({"image", "input_image", "image_url"})
@@ -110,11 +112,22 @@ class StopReason(StrEnum):
 
 
 @dataclass(frozen=True)
+class StandIn:
+    """A model that answered in place of the one the user chose, and why it had to."""
+
+    provider: str
+    model: str
+    because: str
+
+
+@dataclass(frozen=True)
 class ModelTurn:
     text: str
     stop: StopReason
     usage: Usage
     tool_calls: Sequence[ToolCall] = field(default_factory=tuple)
+    # Set when a backup wrote it (llm/backup.py).
+    stand_in: StandIn | None = None
 
 
 # Receives the reply's text piece by piece as the model writes it.
@@ -137,6 +150,11 @@ class LLMSession(ABC):
         `on_text` receives the answer's text as it is written, from adapters that
         stream; the others never call it. Text written ahead of a tool call is
         not part of the answer: an adapter that can't tell leaves it out."""
+
+    @abstractmethod
+    def adopt(self, turn: ModelTurn) -> None:
+        """Append a reply another model gave to what was said here, as if it were this one's.
+        What its tool calls brought follows in `add_tool_outcomes`, as always."""
 
     def prepare(self) -> bool:
         """Start getting ready for the next turn, without waiting. True if the
@@ -163,6 +181,45 @@ class LLMSession(ABC):
 class StructuredResult:
     data: dict[str, Any]
     usage: Usage
+    # Set when a backup wrote it.
+    stand_in: StandIn | None = None
+
+
+# Who got ready for a question ahead of it, and what that took when it is known.
+PreparedReport = Callable[["StructuredModel", Usage | None], None]
+
+# What a service answers with when it has nothing for this account or model, or for anybody
+# just now. Anything else is about the request itself.
+_UNAVAILABLE = frozenset({401, 402, 403, 404, 408, 425, 429})
+_PASSING = frozenset({408, 425})
+SDK_RETRIES = 2
+# A wait the service asks for that is short enough to just try again.
+_BRIEFLY = 2.0
+
+
+def status_error(message: str, status: int, headers: Mapping[str, str]) -> LLMError:
+    """The error for an HTTP status: whether another model could answer instead."""
+    passing = status in _PASSING or status >= 500
+    if not passing and status not in _UNAVAILABLE:
+        return LLMError(message)
+    wait = _retry_after(headers)
+    return ModelUnavailable(
+        message, passing=passing, again=passing and (wait or 0.0) <= _BRIEFLY, wait=wait
+    )
+
+
+def retries(settings: Settings) -> int:
+    """How often an SDK asks again by itself, which can take a minute. With a backup Groot
+    does it, and turns to that one instead of waiting."""
+    return 0 if settings.backup_models else SDK_RETRIES
+
+
+def _retry_after(headers: Mapping[str, str]) -> float | None:
+    """In seconds. A date, which services for models don't send, counts as not given."""
+    try:
+        return max(float(headers.get("retry-after", "")), 0.0)
+    except ValueError:
+        return None
 
 
 class StructuredModel(ABC):
@@ -177,6 +234,16 @@ class StructuredModel(ABC):
     @property
     @abstractmethod
     def model(self) -> str: ...
+
+    @property
+    def main(self) -> "StructuredModel":
+        """The one the user chose: itself, but for one with backups."""
+        return self
+
+    def share_sign_in(self, renewals: Renewals) -> None:
+        """Leaves renewing the sign-in to the one of the user's devices that does it. Nothing
+        to do for a provider whose sign-in several can use side by side."""
+        return None
 
     @abstractmethod
     async def complete_structured(
@@ -205,9 +272,23 @@ class BaseLLMProvider(StructuredModel):
         self.settings = settings
         self.on_prepared: Callable[[Usage | None], None] | None = None
 
-    def share_sign_in(self, renewals: Renewals) -> None:
-        """Leaves renewing the sign-in to the one of the user's devices that does it. Nothing
-        to do for a provider whose sign-in several can use side by side."""
+    @property
+    def main(self) -> "BaseLLMProvider":
+        return self
+
+    @property
+    def backups(self) -> Sequence["BaseLLMProvider"]:
+        """Those that stand in for it, in the user's order."""
+        return ()
+
+    @property
+    def transcripts(self) -> str:
+        """What can go on with a transcript from here: the same model of the same provider."""
+        return f"{self.name} {self.model}"
+
+    def when_prepared(self, report: PreparedReport) -> None:
+        """`report` hears of each time it got ready for a question ahead of it."""
+        self.on_prepared = lambda usage: report(self, usage)
 
     def with_settings(self, settings: Settings) -> Self:
         """The same provider, client and sign-in, with another model or effort. Two of

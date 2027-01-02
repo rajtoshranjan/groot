@@ -581,3 +581,21 @@ async def test_what_was_learned_is_kept_for_its_owner_only(tmp_path: Path) -> No
     assert kept is not None
     assert kept.device == "mac-data"
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+async def test_a_tool_whose_device_is_only_away_comes_back(tmp_path: Path) -> None:
+    async with places(tmp_path) as at:
+        # Arrange
+        mac, pi = at["mac"], at["pi"]
+        there = pi.hub.comes_back("jira__search")
+
+        # Act
+        await mac.home.go_away()
+        pi.home.network.later(seconds=60)
+        away = pi.hub.comes_back("jira__search")
+        await pi.home.devices.remove(await mac.home.devices.id())
+        gone = pi.hub.comes_back("jira__search")
+
+        # Assert
+        assert (there, away, gone) == (False, True, False)
+        assert not pi.hub.comes_back("no__such_tool")

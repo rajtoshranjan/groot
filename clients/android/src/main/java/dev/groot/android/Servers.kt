@@ -41,6 +41,8 @@ class Server(sent: JSONObject) {
     /** Where its token comes from: "google", or "oauth" for a browser sign-in of its own. */
     val auth = sent.textOrNull("auth")
     val isSignedIn = sent.optBoolean("signed_in")
+    /** Why that may stop working here, while it is the other devices that renew it. */
+    val borrowed = sent.text("borrowed")
     val isAddress = sent.text("kind") == "url"
     val target = sent.text("target")
     val command = (listOf(sent.text("command")) + sent.texts("args")).joinToString(" ")
@@ -258,7 +260,7 @@ class ServersModel(private val app: GrootApp) {
     }
 
     /** A server change is a service change: the same restart as a service setting. */
-    private fun change(vararg command: String, input: String = "", done: String, then: suspend () -> Unit = {}) {
+    private fun change(vararg command: String, input: String? = null, done: String, then: suspend () -> Unit = {}) {
         if (busy) return
         busy = true
         failed = false
@@ -331,7 +333,7 @@ private fun ServerCard(server: Server, isShared: Boolean, model: ServersModel) =
                 SignInRow("Google", server.isSignedIn, model.signIn.isWaiting, model::signInWithGoogle, model::cancelSignIn)
             server.auth != null -> SignInRow(
                 if (server.auth == "google") "Google" else server.name, server.isSignedIn, model.signIn.isWaiting,
-                { model.signIn(server.name) }, model::cancelSignIn) { model.signOut(server.name) }
+                { model.signIn(server.name) }, model::cancelSignIn, { model.signOut(server.name) }, server.borrowed)
         }
         if (isShared && server.isAdded) RunsOn(server, model)
         for (entry in server.briefing) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

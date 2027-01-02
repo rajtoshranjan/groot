@@ -12,7 +12,6 @@ after `journal_days`. `tainted` marks an answer from a run that had read other
 people's text (mail, invites, the screen): it may repeat some of it.
 """
 
-import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -22,6 +21,7 @@ from pathlib import Path
 
 from groot.domain.redact import redact_text
 from groot.domain.text import truncate
+from groot.domain.words import topic_words
 from groot.storage.database import upgrade
 from groot.storage.ids import next_id, renumbered
 from groot.storage.sync import by_age
@@ -65,135 +65,6 @@ INSERT INTO search(search) VALUES ('rebuild');
 """,
 )
 
-_WORD = re.compile(r"\w+")
-# Words that say nothing about what a question is about.
-_COMMON = frozenset(
-    [
-        "a",
-        "about",
-        "again",
-        "all",
-        "already",
-        "also",
-        "am",
-        "an",
-        "and",
-        "any",
-        "are",
-        "as",
-        "at",
-        "be",
-        "been",
-        "before",
-        "being",
-        "both",
-        "but",
-        "by",
-        "can",
-        "could",
-        "did",
-        "do",
-        "does",
-        "doing",
-        "done",
-        "down",
-        "earlier",
-        "for",
-        "from",
-        "get",
-        "go",
-        "going",
-        "got",
-        "had",
-        "has",
-        "have",
-        "he",
-        "her",
-        "here",
-        "him",
-        "his",
-        "how",
-        "i",
-        "if",
-        "im",
-        "in",
-        "into",
-        "is",
-        "it",
-        "its",
-        "just",
-        "know",
-        "last",
-        "let",
-        "lets",
-        "like",
-        "me",
-        "mine",
-        "more",
-        "my",
-        "new",
-        "no",
-        "not",
-        "now",
-        "of",
-        "ok",
-        "okay",
-        "on",
-        "one",
-        "or",
-        "our",
-        "out",
-        "please",
-        "same",
-        "she",
-        "should",
-        "so",
-        "some",
-        "still",
-        "tell",
-        "than",
-        "that",
-        "the",
-        "their",
-        "them",
-        "then",
-        "there",
-        "these",
-        "they",
-        "thing",
-        "things",
-        "thingy",
-        "this",
-        "those",
-        "to",
-        "today",
-        "too",
-        "two",
-        "up",
-        "us",
-        "was",
-        "we",
-        "were",
-        "what",
-        "when",
-        "where",
-        "which",
-        "while",
-        "who",
-        "why",
-        "will",
-        "with",
-        "work",
-        "working",
-        "would",
-        "yes",
-        "yesterday",
-        "yet",
-        "you",
-        "your",
-    ]
-)
-
 
 @dataclass(frozen=True)
 class Entry:
@@ -204,13 +75,6 @@ class Entry:
     tainted: bool
     # The user asked for this to be remembered, and the run could not.
     remember: bool
-
-
-def topic_words(text: str, *, without: Iterable[str] = ()) -> list[str]:
-    """The words in `text` worth searching for, each once, in order."""
-    skipped = _COMMON.union(without)
-    words = _WORD.findall(text.lower())
-    return list(dict.fromkeys(w for w in words if len(w) > 1 and w not in skipped))
 
 
 class Journal:

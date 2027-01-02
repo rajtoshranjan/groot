@@ -229,9 +229,11 @@ fun StatusLine(busy: Boolean, failed: Boolean, message: String) {
 fun GrootField(
     value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String = "",
     label: String = placeholder, enabled: Boolean = true, isSecret: Boolean = false, isCode: Boolean = false,
-    isNumber: Boolean = false, singleLine: Boolean = true, align: TextAlign = TextAlign.Start,
+    isNumber: Boolean = false, lines: IntRange = 1..1, align: TextAlign = TextAlign.Start,
     trailing: (@Composable () -> Unit)? = null, onDone: (() -> Unit)? = null,
 ) {
+    // With more than one, Return starts the next.
+    val singleLine = lines.last == 1
     val palette = Palette.current
     val touch = remember { MutableInteractionSource() }
     val isFocused by touch.collectIsFocusedAsState()
@@ -245,7 +247,7 @@ fun GrootField(
             imeAction = if (singleLine) ImeAction.Done else ImeAction.Default,
         ),
         keyboardActions = KeyboardActions(onDone = { onDone?.invoke() ?: defaultKeyboardAction(ImeAction.Done) }),
-        singleLine = singleLine, maxLines = if (singleLine) 1 else 8,
+        singleLine = singleLine, minLines = lines.first, maxLines = lines.last,
         visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
         interactionSource = touch, cursorBrush = SolidColor(palette.accent),
     ) { field ->

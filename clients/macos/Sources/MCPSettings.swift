@@ -13,6 +13,8 @@ struct MCPServerRow: Decodable, Identifiable {
     /// sign-in), and whether that sign-in is done.
     let auth: String?
     let signed_in: Bool?
+    /// What to know while another device renews the sign-in this one uses.
+    let borrowed: String?
     let kind, target: String
     let command: String?
     let args: [String]
@@ -413,7 +415,7 @@ private struct MCPServerView: View {
                     SignInRow(
                         account: server.name, signedIn: server.signed_in == true, waiting: model.signingIn != nil,
                         signIn: { model.signIn(to: server.name) }, cancel: model.cancelSignIn,
-                        signOut: { model.signOut(of: server.name) }
+                        signOut: { model.signOut(of: server.name) }, borrowed: server.borrowed ?? ""
                     )
                     .padding(.top, 4)
                 }
@@ -490,24 +492,36 @@ struct SignInRow: View {
     let signIn: () -> Void
     let cancel: () -> Void
     var signOut: (() -> Void)?
+    /// Why it may stop working here, when other devices renew it: a sign-in of its own is offered.
+    var borrowed = ""
+
+    private var isOwn: Bool { signedIn && borrowed.isEmpty }
 
     var body: some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(signedIn ? Palette.accent : Palette.problem)
-                .frame(width: 7, height: 7)
-            Text(signedIn ? "Signed in to \(account)" : "Not signed in")
-                .font(Typeface.detail)
-                .foregroundStyle(signedIn ? Color.secondary : Palette.problem)
-            Spacer()
-            if waiting {
-                Button("Cancel Sign-In", action: cancel).buttonStyle(.secondary)
-            } else {
-                if signedIn, let signOut {
-                    Button("Sign Out", action: signOut).buttonStyle(.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(signedIn ? Palette.accent : Palette.problem)
+                    .frame(width: 7, height: 7)
+                Text(isOwn ? "Signed in to \(account)" : signedIn ? "Signed in to \(account) by your other devices" : "Not signed in")
+                    .font(Typeface.detail)
+                    .foregroundStyle(signedIn ? Color.secondary : Palette.problem)
+                Spacer()
+                if waiting {
+                    Button("Cancel Sign-In", action: cancel).buttonStyle(.secondary)
+                } else {
+                    if isOwn, let signOut {
+                        Button("Sign Out", action: signOut).buttonStyle(.secondary)
+                    }
+                    Button(isOwn ? "Sign In Again" : "Sign in with \(account)", action: signIn)
+                        .buttonStyle(isOwn ? .secondary : .primary)
                 }
-                Button(signedIn ? "Sign In Again" : "Sign in with \(account)", action: signIn)
-                    .buttonStyle(signedIn ? .secondary : .primary)
+            }
+            if signedIn, !isOwn {
+                Text(borrowed)
+                    .font(Typeface.detail)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

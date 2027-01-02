@@ -159,7 +159,7 @@ private struct NotebookList: View {
                 }
                 if !spaces.spaces.isEmpty {
                     LibraryNote(
-                        "Groot reads PDF, Word, PowerPoint and text files, and can attach any file. "
+                        "Groot reads PDF, Word, PowerPoint, Excel and text files, and can attach any file. "
                             + "What it reads for a task goes to your model provider.")
                 }
             }

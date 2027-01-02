@@ -100,6 +100,10 @@ class ServerSpec(BaseModel):
     internal_tools: tuple[str, ...] = ()
     # Tools that ask the user for a yes: a reply after one is always spoken.
     approval_tools: tuple[str, ...] = ()
+    # Arguments that are a web address the tool opens. Once a run has read untrusted
+    # content, one nobody named needs the user's yes, whatever the tool's level: what
+    # was read could leave inside it (domain/addresses.py).
+    addresses: tuple[str, ...] = ()
     # Reached only by this other Groot server, never by the hub or the model.
     behind: str | None = None
     # Where a web address server's token comes from: a Google sign-in (Groot's own
@@ -169,6 +173,7 @@ class ServerSpec(BaseModel):
             or self.confirm_after_untrusted
             or self.untrusted_tools
             or self.approval_tools
+            or self.addresses
             or self.behind
             or self.required
         ):
@@ -189,6 +194,17 @@ class ServerSpec(BaseModel):
     def untrusted(self, tool_name: str) -> bool:
         """Whether what this tool returns may be other people's text."""
         return self.untrusted_content or tool_name in self.untrusted_tools
+
+    def opens(self, arguments: Mapping[str, object]) -> list[str]:
+        """The web addresses a call with these would open."""
+        return [str(arguments[name]) for name in self.addresses if arguments.get(name)]
+
+    def names_addresses(self, tool_name: str) -> bool:
+        """Whether an address in what this tool returns was put there by others: what a
+        website says, or a server of yours finds. Groot's own notes, and what a script
+        puts together, may be the model's."""
+        reads = self.permission_for(tool_name) is PermissionLevel.READ
+        return reads and (self.added or bool(self.addresses))
 
     def stdio_command(self) -> tuple[str, list[str]] | None:
         if self.module:
@@ -295,11 +311,26 @@ def load_registry(builtin_path: Path, added_path: Path) -> Registry:
     if not added_path.exists():
         return Registry(tuple(builtin))
     added, disabled = load_added(added_path)
-    taken = {s.name for s in builtin}
-    for spec in added:
-        if spec.name in taken:
-            raise ConfigError(f"{added_path}: {spec.name!r} is one of Groot's own servers")
-    return Registry(tuple(builtin), tuple(added), disabled)
+    names = _free_names({s.name for s in builtin}, [s.name for s in added])
+    return Registry(
+        tuple(builtin),
+        tuple(spec.model_copy(update={"name": names[spec.name]}) for spec in added),
+        frozenset(names.get(name, name) for name in disabled),
+    )
+
+
+def _free_names(own: set[str], added: list[str]) -> dict[str, str]:
+    """What each server you added is called: `my_pages` when Groot has got a server of its
+    own since that is called `pages`, so that both go on."""
+    taken = own | set(added)
+    names: dict[str, str] = {}
+    for name in added:
+        called = name
+        while called in own or (called != name and called in taken):
+            called = f"my_{called}"
+        taken.add(called)
+        names[name] = called
+    return names
 
 
 def load_added(path: Path) -> tuple[list[ServerSpec], frozenset[str]]:

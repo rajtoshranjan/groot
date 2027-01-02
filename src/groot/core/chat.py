@@ -36,6 +36,7 @@ FINISHED_WAIT = 25.0
 
 # What a yes means, by the tool's level.
 _CONSEQUENCES = {
+    PermissionLevel.READ: "Opens this address. The website sees everything that is in it.",
     PermissionLevel.PRIVATE_WRITE: "Changes only what Groot keeps for you. You can undo it.",
     PermissionLevel.REVERSIBLE_WRITE: "Changes something outside Groot. You can undo it.",
     PermissionLevel.IRREVERSIBLE_WRITE: "Changes something outside Groot. It can't be undone.",
@@ -197,7 +198,8 @@ class Chat:
 
     async def _say_result(self, result: EventResult, question: str | None) -> None:
         if result.answer:
-            await self.room.say(_headed(result.answer, question))
+            whole = "\n\n".join(part for part in (result.answer, result.note) if part)
+            await self.room.say(_headed(whole, question))
         # Some may have been decided meanwhile, here or on the Mac.
         waiting = {action.id for action in self.actions.pending(datetime.now(self.tz))}
         for proposal in result.proposals:

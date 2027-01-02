@@ -250,6 +250,7 @@ final class BoardModel: ObservableObject {
     let today: TodayModel
     let notebook = NotebookModel()
     let tools = MadeToolsModel()
+    let skills = SkillsModel()
     let activity = ActivityModel()
 
     /// Groot drew something.
@@ -346,7 +347,10 @@ final class BoardModel: ObservableObject {
         case .board: if cards.contains(where: \.isLive) { _ = await Groot.run(["board", "refresh"]) }
         case .today: await today.reload()
         case .notebook: await notebook.reload()
-        case .tools: await tools.reload()
+        case .tools:
+            async let made: Void = tools.reload()
+            async let learned: Void = skills.reload()
+            _ = await (made, learned)
         case .activity: await activity.reload()
         }
     }

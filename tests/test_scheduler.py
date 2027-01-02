@@ -70,6 +70,7 @@ def test_schedules_from_settings(tmp_path: Path) -> None:
         "heads_up",
         "made_tools",
         "learn",
+        "skills",
     }
     assert jobs["morning_briefing"].daily_at == time(6, 45)
 
@@ -313,3 +314,84 @@ async def test_only_the_master_fires_timers_but_each_device_purges() -> None:
 
     # Assert
     assert fired == ["purge"]
+
+
+async def test_a_device_that_is_never_on_at_night_still_cleans_up() -> None:
+    # Arrange: a phone, on from eight to eleven in the evening.
+    clock = FakeClock(at(9, 8, 0), until=at(9, 23, 0))
+    fired: list[datetime] = []
+
+    async def fire(event: TimerEvent) -> None:
+        fired.append(clock.now)
+
+    purge = Schedule("purge", daily_at=time(3, 0), after_start=timedelta(minutes=2))
+    scheduler = Scheduler(fire, [purge], IST, leads=lambda: False, sleep=clock.sleep, clock=clock)
+
+    # Act
+    await run_until(scheduler)
+
+    # Assert
+    assert fired == [at(9, 8, 2)]
+
+
+@pytest.mark.parametrize(
+    ("shown_from", "later", "fired_at"),
+    [
+        (at(9, 8, 15), True, [at(9, 8, 15), at(10, 7, 30)]),
+        (at(9, 23, 59), True, [at(9, 23, 59), at(10, 7, 30)]),
+        (at(10, 7, 0), True, [at(10, 7, 30)]),
+        (at(11, 0, 0), False, [at(9, 7, 30), at(10, 7, 30)]),
+    ],
+    ids=["the mac is opened at a quarter past eight", "late", "not that day", "nothing ever can"],
+)
+async def test_the_briefing_waits_for_a_device_that_can_show_it(
+    shown_from: datetime, later: bool, fired_at: list[datetime]
+) -> None:
+    # Arrange
+    clock = FakeClock(at(9, 7, 0), until=at(10, 9, 0))
+    fired: list[datetime] = []
+
+    async def fire(event: TimerEvent) -> None:
+        fired.append(clock.now.replace(second=0))
+
+    scheduler = Scheduler(
+        fire,
+        [Schedule("morning_briefing", daily_at=time(7, 30))],
+        IST,
+        shows=lambda: clock.now >= shown_from,
+        shows_later=lambda: later,
+        sleep=clock.sleep,
+        clock=clock,
+    )
+
+    # Act
+    await run_until(scheduler)
+
+    # Assert
+    assert fired == fired_at
+
+
+async def test_a_briefing_another_device_gave_meanwhile_is_not_given_again() -> None:
+    # Arrange
+    clock = FakeClock(at(9, 7, 0), until=at(9, 9, 0))
+    fired: list[datetime] = []
+
+    async def fire(event: TimerEvent) -> None:
+        fired.append(clock.now)
+
+    scheduler = Scheduler(
+        fire,
+        [Schedule("morning_briefing", daily_at=time(7, 30))],
+        IST,
+        shows=lambda: clock.now >= at(9, 8, 0),
+        shows_later=lambda: True,
+        ran=lambda job, since: since == at(9, 7, 30),
+        sleep=clock.sleep,
+        clock=clock,
+    )
+
+    # Act
+    await run_until(scheduler)
+
+    # Assert
+    assert fired == []

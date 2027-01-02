@@ -70,12 +70,13 @@ struct LibraryRows<Content: View>: View {
 
 struct LibraryRow: View {
     let symbol, title, detail: String
+    var tint = Palette.accent
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: 10) {
-                Image(systemName: symbol).font(Typeface.body).foregroundStyle(Palette.accent).frame(width: 20)
+                Image(systemName: symbol).font(Typeface.body).foregroundStyle(tint).frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(Typeface.body).lineLimit(2)
                     if !detail.isEmpty { Text(detail).font(Typeface.detail).foregroundStyle(.secondary).lineLimit(2) }

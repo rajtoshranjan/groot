@@ -56,7 +56,7 @@ Make a workspace there, then drop files on it or choose **Add Files…**. From a
 
 - Groot keeps its **own copy**, so the original can move or change. Adding a file
   with the same name to the same workspace replaces the copy.
-- The text of PDF, Word (`.docx`), PowerPoint (`.pptx`) and plain text files
+- The text of PDF, Word (`.docx`), PowerPoint (`.pptx`), Excel (`.xlsx`), saved web pages (`.html`) and plain text files
   (Markdown, CSV, code) can be searched and read. Any other file, a scan or one
   with a password is kept and can be attached, but not read; the page says so.
 - Each file can be 25 MB. Key files (`.pem`, `.key`, `.p12`, `.pfx`) are refused.
@@ -105,7 +105,7 @@ credentials embedded in source code.
   Use a trusted CLI installation and review any organization-managed policies.
   This relies on each CLI enforcing its controls, without an additional VM.
 - With [several devices](devices.md#work-for-another-device), a run goes to one that has the CLI, once you confirm it. If none is there it
-  waits, and starts by itself when one is. **Settings → Devices** and `groot devices` list what waits, and cancel it. After
+  waits, and starts by itself when one is there together with the device you asked on. **Settings → Devices** and `groot devices` list what waits, and cancel it. After
   a week it is dropped. Files are read on the device where you asked, inside its own `GROOT_AGENT_ROOT`.
 - Two runs can work at once on each device. Each has 30 minutes and a 500,000-byte report
   limit. Check status later, even in a fresh conversation. Failures and

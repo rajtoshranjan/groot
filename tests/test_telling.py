@@ -270,6 +270,8 @@ async def test_with_one_device_all_is_as_before(tmp_path: Path) -> None:
     [
         UserMessage(text="hi", client="discord", away=True),
         UserMessage(text="hi", client="phone"),
+        # A yes, which may have been said on another device.
+        UserMessage(text="Yes, open it", client="card"),
         # A machine that only listens and speaks for this one.
         UserMessage(text="hi", client="voice", device="0" * 32),
     ],

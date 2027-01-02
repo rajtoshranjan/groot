@@ -15,6 +15,7 @@ Contents:
 [Reminders and to-dos](#5-reminders-and-to-dos) ·
 [Notebook and background runs](workspace.md) ·
 [Whiteboard](#8d-groots-whiteboard) ·
+[Skills](#8e-skills) ·
 [Holds](#6-calendar-holds) ·
 [Memory](#7-memory-profilemd) ·
 [Confirmations](#8-confirmations-writes-are-proposals) ·
@@ -125,14 +126,16 @@ The helper runs `groot` commands from this repo.
 | Feature | Description |
 | --- | --- |
 | **Mail questions** | "Anything from Ariel since this morning?" looks back up to 14 days, at most 50 messages (`rules__mail_digest`). |
+| **Finding a message** | "Find the lease Sam sent in spring" looks by words, sender, subject or attachment, up to a year back, in the inbox only. |
+| **Whole messages** | "What exactly did Ariel write?" opens the message, its whole conversation, or a file that came with it: PDF, Word, PowerPoint, Excel and text (`rules__read_mail`). Nothing is marked as read. Turn it off with `GROOT_MAIL_READ_ENABLED=false`. |
 | **Your rulebook** | `~/.groot/rulebook.toml` (an example comes with `groot init`). Each rule matches by sender (exact address or `@domain`), words in the subject, or Gmail labels. All the matchers you set must match. |
 | **Rule actions** | `ignore` (the model never sees it), `surface` (always mention it), `alert` (mention it, and notify you right away). |
 | **First match wins** | Rules run in file order. Mail no rule matches is left for the model to judge. |
 | **Edits apply at once** | The rulebook is re-read on every question; no restart needed. |
 | **`groot rules-check`** | Validates the rulebook and lists every rule in order. |
-| **Safety rule first** | Verification codes, one-time passwords, password resets, sign-in codes and 2FA messages are always dropped, whatever your rules say. |
+| **Safety rule first** | Verification codes, one-time passwords, password resets, sign-in codes and 2FA messages are always dropped, whatever your rules say. A code in any other message or attachment is hidden. |
 | **How the model judges** | Unmatched mail is mentioned only if it needs your action, a decision or a reply, changes your plans, or comes from someone named in your profile. Automated notices, receipts, marketing and FYI threads usually aren't. |
-| **Only safe fields** | Sender, subject, time and a 280-character snippet, with links removed. Never bodies, attachments, links or labels. |
+| **Only what is needed** | A list holds sender, subject, time and a 280-character snippet. A whole message is opened one at a time, and only if your rules let it through. Links, labels and text a sender hid never reach the model. |
 | **Hidden counts** | Answers can say how many messages each rule hid. |
 | **On/off** | The `gmail` server in Settings → MCP Servers, or `groot mcp off gmail` (on by default). |
 
@@ -186,6 +189,7 @@ them when a task needs them and can attach them on your Mac ([more](workspace.md
 | **Create, move, cancel** | "Book the dentist Tuesday at 4", "Move my 1:1 with Ariel to Friday", "Cancel tomorrow's standup". Each is a proposal you confirm. |
 | **Invites** | Guests get Google's invite, update or cancellation email; an event only you are on sends nothing. |
 | **Send email** | "Email Ariel that the deck comes Friday" proposes the whole message, sent from the assistant account once you confirm it. |
+| **Answer in the conversation** | "Answer Sam that Friday works" keeps the reply in that conversation. It goes only to who the card names, and only if the message it answers has the subject you were shown. |
 | **Only your calendars** | Changes go only to calendars in `GROOT_GOOGLE_CALENDAR_ID`; new events go on the first. |
 | **Opt in** | `GROOT_CALENDAR_WRITES_ENABLED` and `GROOT_MAIL_SEND_ENABLED`, then sign in again. See [docs/events-and-email.md](events-and-email.md). |
 
@@ -231,7 +235,7 @@ them when a task needs them and can attach them on your Mac ([more](workspace.md
 | **Asks first by default** | Every tool of a server you add is a proposal until you mark it. **Test** starts the server and lists its tools; choose **Runs at once (only reads)** for the ones that only read. |
 | **Always untrusted** | Results from servers you add count as other people's text: after reading them, a change to memory or to-dos you didn't ask for is shown to you first. Long results are cut at 20,000 characters. |
 | **Many tools without slowing down** | Past about ten tools, the model sees one line for each and calls them from code it writes, in a sandbox with no files, network or access to your data. It can page through a long list and return only the answer. Every call keeps its level: a tool that asks first still asks. On by default; `code_mode` turns it off. See [code-mode.md](code-mode.md). |
-| **Web search** | The **Web search** preset lets Groot look things up through Exa, with no key. Your search words go to Exa. It searches only: it can't open an address. See [mcp-servers.md](mcp-servers.md#web-search). |
+| **Web search** | The **Web search** preset lets Groot look things up through Exa, with no key. Your search words go to Exa. It searches only; the results that matter are opened as [web pages](#8f-web-pages). See [mcp-servers.md](mcp-servers.md#web-search). |
 | **Kept apart** | A server you add gets only its own environment, has 30 seconds to answer, and if it fails to start it is skipped and logged: Groot keeps running. |
 | **Secrets** | Kept only in `~/.groot/servers.toml` (owner-only). Shown as names, never values. Leave a value blank when editing to keep it. |
 | **Takes effect** | The helper restarts the service after a change. Otherwise restart `groot serve`. Guide: [mcp-servers.md](mcp-servers.md). |
@@ -261,6 +265,29 @@ Everything about it: [made-tools.md](made-tools.md).
 | **Nothing runs on it** | Cards are plain data the helper draws: no web page, no script, no picture from the internet, and a link shows its whole address before it opens. |
 
 Everything about it: [board.md](board.md).
+
+## 8e. Skills
+
+| Feature | What it does |
+| --- | --- |
+| **Learns how you want things done** | "From now on, start my reports with the numbers" is kept as a skill: a title, when to use it, and the steps. Groot goes by it in every later conversation. |
+| **Works them out by itself** | When something took finding out (a step failed before one worked, you corrected it, it took many steps), Groot keeps how it was done. This happens once you have been quiet for a minute, so no answer waits for it. Turn it off with `GROOT_LEARN_SKILLS=false`. Needs `GROOT_SCHEDULER_ENABLED=true`. |
+| **Asks when others had a say** | What it worked out after reading mail, a page or your screen, and any change to a skill you wrote, is a draft. It does nothing until you press **Keep**. |
+| **Skills on the board** | Under **Tools**: read one, change it, write a new one, turn it off, go back to how it was, or delete it (with Undo). The same from a terminal: `groot skills`. |
+| **Gives no new powers** | A skill is only text. Every step it describes goes through the usual checks, and what asks first still asks. |
+| **SKILL.md** | `groot skills add` takes the files other assistants use, and `groot skills show` prints one. |
+
+Everything about it: [skills.md](skills.md).
+
+## 8f. Web pages
+
+| Feature | Description |
+| --- | --- |
+| **Reads an address** | "What does this say about refunds? example.com/terms". Articles, docs, PDF and Office files, plain text, a GitHub repository or file, and the transcript of a YouTube video with captions. On by default, on every device; **pages** in Settings → **MCP Servers** turns it off. |
+| **Only what is asked** | A long page comes in parts, or only as the passages with certain words, and with its links when Groot wants to go on from there. |
+| **Asks before an address nobody named** | Before Groot has read other people's text it opens any address. Afterwards only one that you, your screen, a page or a search result named, letter for letter. Any other becomes a card with the whole address: **Run** opens it and the answer goes on. |
+| **Reads only** | https and the public internet only: no sign-in, no cookies, no form, no script, nothing on your own network. What a page says is other people's text. |
+| **Keeps nothing** | A page stays in memory for 15 minutes, never on disk. Guide: [web-pages.md](web-pages.md). |
 
 ## 9. Briefings, alerts and other scheduled jobs
 
@@ -319,6 +346,7 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | **ChatGPT on your subscription** | `GROOT_LLM_PROVIDER=chatgpt`, the default: OpenAI models on your ChatGPT Plus or Pro plan, no API key. Sign in once with `groot chatgpt-login`; Groot renews the sign-in by itself. Default model `gpt-6.1-terra` (`GROOT_CHATGPT_MODEL`); Settings → Model lists the models your plan offers once ChatGPT is the provider. Plus usage is shared with ChatGPT and Codex in a five-hour window; when it runs out, Groot says so. Uses OpenAI's [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) for open-source apps. |
 | **OpenAI API** | `GROOT_LLM_PROVIDER=openai` with `GROOT_OPENAI_MODEL`. |
 | **Any compatible server** | `openai_compatible` works with OCP, LM Studio, Ollama, vLLM or llama.cpp: plain http to this Mac, or https elsewhere. |
+| **Backup models** | `GROOT_BACKUP_MODELS`: who answers, in your order, when the model you chose can't: its limit is reached, it is down, or its sign-in ran out. The next one goes on from where the conversation or task is, so nothing is done twice, and you are told once, under the answer. Your chosen model is asked first again a few minutes later. Each is a provider, or `provider/model` for another of its models: `anthropic, chatgpt/gpt-6.2-sol`. A model that declines to answer isn't asked around for another opinion. |
 | **Effort** | `GROOT_EFFORT`: `low` (default), `medium`, `high`, `xhigh`, `max`. |
 | **Model bakeoff** | `groot bakeoff questions.txt --providers anthropic,openai` asks every question of each model and writes a report with answers, speed, tokens and the tools used, ready to grade. Nothing it proposes can run. |
 
@@ -348,7 +376,7 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | --- | --- |
 | `tokens` | Token usage by day, activity and model (`--days N`, `--json`), on the machine the service runs on. Also in the board's **Activity**. |
 | `settings` | Lists settings and engine choices. Use `--json`, `set NAME VALUE` or `unset NAME`. With several devices a change is for all of them; `set --here NAME VALUE` is for this one only. |
-| `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `--oauth` for one that signs in through the browser, `login NAME` / `logout NAME` to sign in to it or forget that, `tools NAME` to start it and list its tools, `level NAME TOOL read`, `brief NAME TOOL TITLE KEY=VALUE…` and `unbrief NAME TITLE` for the morning briefing, `on`/`off`, `remove`, `presets`. |
+| `mcp` | MCP servers, Groot's own and yours: `list`, `add NAME -- CMD…` or `--url URL` (with `--env`/`--header KEY`, asked without echo), `--oauth` for one that signs in through the browser, `login NAME` / `logout NAME` to sign in to it or forget that (`--here` for a sign-in this device keeps to itself), `tools NAME` to start it and list its tools, `level NAME TOOL read`, `brief NAME TOOL TITLE KEY=VALUE…` and `unbrief NAME TITLE` for the morning briefing, `on`/`off`, `remove`, `presets`. |
 | `voice` | Runs voice on this machine. `--armed` listens for the wake phrase at once. |
 | `voice-id <action>` | Learn, test, list (`status`), remove or forget microphone profiles locally. Use `on` and `off` to switch protection. |
 | `voice-ctl <action>` | Drives it: `talk` (one question, ended by a pause), `arm`, `disarm`, `toggle`, `stop` or `status`. |
@@ -369,16 +397,17 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | `todos` | Lists your open to-dos (`--json` for the helper). |
 | `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). `tasks stop <id>` stops one that goes on in the background. |
 | `todo-done <id>` | Marks a to-do done. |
-| `reminders` | Lists the reminders still to come (`--json` for the helper). `reminders cancel <id>` cancels one, with all its repeats. `reminders ring` says what is due, unless another device does: a phone's alarm runs it. |
+| `reminders` | Lists the reminders still to come (`--json` for the helper). `reminders cancel <id>` cancels one, with all its repeats. `reminders next` says when the next one is, or the next timed to-do, and `reminders ring` says what is due, unless another device does: a phone's alarm runs both. |
 | `memory` | What Groot has learned about you: list, `add "…"` or `forget <id>`. |
 | `timeline` | Questions, replies and what went wrong, redacted (`--steps`, `--search`, `--hours`). `--outputs` lists only what each tool returned. |
 | `tools` | The tools Groot made: list (`--json`), `show`, `on`, `off`, `back`, `delete`, `restore` a tool by id or name, `remove-access <tool> <site or folder>`, `cancel-timer <id>`. |
+| `skills` | How things are done for you: list (`--json`), `show`, `keep`, `on`, `off`, `back`, `delete` or `restore` one by id or title, `add` one from a SKILL.md or stdin, `save` one from a line of JSON on stdin (for the apps). |
 | `tokens` | Tokens used per day and model over `--days` (`--json`). |
 | `privacy` | What Groot keeps about you, how much and for how long (`--json`). `delete journal` or `delete trace` empties one for good on all your devices, and `delete backups` what was on this one before it shared it with them, after asking. `bring-back` adds what is in those copies and no longer here. |
 | `devices` | Your devices, which are there, which is the master and what waits for one (`--json`). `add` shows a code for a new one and asks to let it in; `join` takes that code on the new one (`--add` brings along what it knows, `--replace` leaves it out), and `stop-joining` calls that off. `order <names>` says which becomes master first, `cancel <id>` drops an agent run that waits. `replaced` lists what a later change on another device replaced, and `put-back <id>` puts one back. `remove <name>` removes one, with `--lost` if you no longer have it, and `leave` takes this one away. `accept` and `refuse` are for the helper ([Your devices](devices.md)). |
 | `board` | What is on Groot's whiteboard (`--json`; `--watch` prints it again on every change, for the helper). `keep`, `let-go`, `remove`, `restore` or `refresh` a card by id, `clear` what you don't keep. |
 | `workspace` | Your workspaces and what is in them (`--json`). `show <id>` prints a document or a part of one, `find <words>` searches everything in them, `new <title>` makes one, `add <workspace> <files>` keeps copies of files in it, `delete <id>` deletes a document or a whole workspace for good, after asking. |
-| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `made_tools`, `learn` or `purge` now. |
+| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `made_tools`, `learn`, `skills` or `purge` now. |
 | `stats` | Weekly usage (`--weeks N`). |
 | `perf` | Where the time goes (`--days N`, `--slowest N`). |
 | `backlog` | Writes the performance backlog (`--watch` refreshes it every 15 minutes). |
@@ -409,6 +438,7 @@ Local only, and every route except `/health` needs the bearer token from
 | `GET /todos` | Open to-dos. |
 | `POST /todos/{todo_id}/done` | Mark one done. |
 | `GET /reminders` | Reminders still to come. |
+| `GET /reminders/next` | When a reminder or a to-do is next due: what a phone sets its alarm for. |
 | `POST /reminders/ring` | Say what is due now, unless another device is the one to say it: what a phone's alarm asks. |
 | `DELETE /reminders/{reminder_id}` | Cancel one, with all its repeats. |
 | `GET /memory` | What Groot has learned about you. |
@@ -443,6 +473,10 @@ Local only, and every route except `/health` needs the bearer token from
 | `DELETE /tools/{tool_id}/access` | Take a website or folder away (`access`), which turns it off. |
 | `DELETE /tools/{tool_id}` | Delete one and its timers. |
 | `DELETE /timers/{timer_id}` | Cancel a made tool's timer. |
+| `GET /skills` | Your skills in full, the drafts and the deleted ones. |
+| `POST /skills` | Save one: `title`, `when` and `how`, with `id` to change one, or `file` with the text of a SKILL.md. |
+| `POST /skills/{skill_id}/{action}` | `keep` a draft, turn one `on` or `off`, go `back` to how it was, or `restore` a deleted one. |
+| `DELETE /skills/{skill_id}` | Delete one. |
 | `POST /jobs/{job}/run` | Run a scheduled job now. |
 
 ## 16. Running it
@@ -475,6 +509,7 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `board.db` | The cards on Groot's whiteboard (owner-only). A live card is kept as what it asks, never what came back. One you didn't keep goes after `GROOT_RETENTION_DAYS` without a change. |
 | `profile.md` | Your memory: what you wrote, then what Groot learned. |
 | `toolbox.db` | The tools Groot made, what you approved for each and their timers (owner-only). Never what a tool returned. |
+| `skills.db` | How things are done for you, as you taught Groot or it worked out, with the version before the last change (owner-only). |
 | `rulebook.toml` | Your mail rules. |
 | `api-token`, `google-token.json`, `google-files-token.json`, `chatgpt-auth.json` | Secrets. |
 | `settings.env` | The settings, model keys and tokens all your devices share, once you have several (owner-only). |
@@ -506,7 +541,7 @@ Mail-derived records, proposals and history entries are deleted after
 
 - **Local only**: the service listens on this machine only and needs a bearer token.
 - **Only your devices**: once you add another device, they connect to each other directly and encrypted. Only keys you said yes to are heard, checked before anything is read. What Groot keeps is then on each of them, sign-ins included, so keep disk encryption on everywhere. No device can ask or say yes for you, or reach another's screen and keyboard ([Your devices](devices.md#what-keeps-it-safe)).
-- **Nothing goes out unasked**: the model can't fetch websites or call webhooks. Events and email are proposals that run only once you confirm them. Jobs notify you at one fixed destination: your own machine, or you on Discord.
+- **Nothing goes out unasked**: the model can read a web page but sends nothing to one. Once it has read other people's text, it opens by itself only an address that you or a page named; for any other you see the whole address first, so nothing it read can leave inside one ([Reading web pages](web-pages.md#when-it-asks-first)). Events and email are proposals that run only once you confirm them. Jobs notify you at one fixed destination: your own machine, or you on Discord.
 - **Rules before the model**: the model never calls Google directly. It asks the rules server, which returns only what passes your rules.
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
 - **Your requests stay yours**: reading mail, calendar or your screen never blocks what you ask for afterwards. From then on, for every follow-up too, a change to memory or to-dos is checked against your own words alone, by a request that never sees what other people wrote. What you asked for is done; anything else waits for your click. You never need to say "new question" for it.
@@ -541,6 +576,7 @@ own `.env` still wins on it ([Your devices](devices.md#set-up-once)).
 | `GROOT_AGENT_ROOT` | empty | Absolute source folder for confirmed agent file inputs. Empty disables files. |
 | `GROOT_SERVERS_FILE` | `config/servers.toml` | The tool server registry. |
 | `GROOT_LLM_PROVIDER` | `chatgpt` | `anthropic`, `chatgpt`, `openai` or `openai_compatible`. |
+| `GROOT_BACKUP_MODELS` | empty | Who answers when that one can't, in order: `provider` or `provider/model`, separated by commas. |
 | `GROOT_ANTHROPIC_MODEL` | `claude-opus-5-5` | Anthropic model. |
 | `GROOT_ANTHROPIC_API_KEY` | empty | Your Anthropic API key, for all your devices. Empty: `ANTHROPIC_API_KEY`, or `ant auth login`. A key in the environment wins. |
 | `GROOT_CHATGPT_MODEL` | `gpt-6.1-terra` | Model on your ChatGPT plan (`chatgpt`). |
@@ -575,12 +611,14 @@ own `.env` still wins on it ([Your devices](devices.md#set-up-once)).
 | `GROOT_TRACE_RETENTION_DAYS` | `7` | Days the timeline is kept. |
 | `GROOT_TASK_RETENTION_DAYS` | `7` | Days finished tasks are kept. |
 | `GROOT_LEARN_FROM_TALK` | `true` | Learn lasting facts from what you say, without being told to. |
+| `GROOT_LEARN_SKILLS` | `true` | When something took finding out, keep how it was done ([skills.md](skills.md)). |
 | `GROOT_GOOGLE_SOURCE` | `fixture` | `google` for real data, `fixture` for samples. |
 | `GROOT_FIXTURES_DIR` | `config/fixtures` | Sample data. |
 | `GROOT_GOOGLE_CLIENT_ID` / `GROOT_GOOGLE_CLIENT_SECRET` | empty | Google sign-in app. |
 | `GROOT_GOOGLE_CALENDAR_ID` | `primary` | Calendars to read, comma separated. |
 | `GROOT_GOOGLE_REDIRECT_PORT` | `8766` | Sign-in callback port. |
 | `GROOT_CALENDAR_WRITES_ENABLED` | `false` | Propose new, moved and cancelled events. |
+| `GROOT_MAIL_READ_ENABLED` | `true` | Open whole messages, conversations and attachments; off, only senders, subjects and previews. |
 | `GROOT_MAIL_SEND_ENABLED` | `false` | Propose email from the assistant account. |
 | `GROOT_HOLDS_ENABLED` | `false` | Calendar holds on or off. |
 | `GROOT_HOLDS_CALENDAR_ID` | `primary` | Calendar for holds. |
@@ -641,7 +679,8 @@ own `.env` still wins on it ([Your devices](devices.md#set-up-once)).
 - Devices (lights, locks): later, as a separate server marked `physical`.
 - Steps on a Mac other than the one running the helper, or in the Dock.
 - Looking at the screen on its own: always-on perception is out for good.
-- Direct web fetching by Groot. Confirmed background runs can use public search.
+- Searching the web without a server for it: add the Web search preset. Confirmed background runs can use public search.
+- Pages that need a sign-in, or that only their scripts make. On a Mac, open them and ask about the screen.
 - Reconnecting a crashed tool server without restarting the service.
 
 ## 22. What each client can do
@@ -664,6 +703,7 @@ and briefings are the same everywhere. What differs is what the client itself ca
 | Changes Groot made | The board's Activity | The board's Activity | Terminal | `history` | `GET /history` | Ask |
 | Memory | The board's Notebook | The board's Notebook | Terminal | `memory` | `GET /memory` | Ask |
 | Made tools | The board's Tools | The board's Tools | Terminal | `tools` | `GET /tools` | Ask |
+| Skills | The board's Tools | The board's Tools | Terminal | `skills` | `GET /skills` | Ask |
 | Groot's whiteboard | ⌥⇧W | The first screen | Terminal | `board` | `GET /board` | No |
 | Read the notebook | The board's Notebook | The board's Notebook | Terminal | `workspace show` | `GET /workspaces/{ref}` | Ask |
 | Settings and MCP servers | Settings… | Settings… | Terminal | `settings`, `mcp` | On the host | On the host |

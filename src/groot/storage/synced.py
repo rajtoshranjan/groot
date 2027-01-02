@@ -13,6 +13,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from groot.config import Settings
+from groot.domain.skills import TITLE_CHARS
 from groot.storage.sync import SyncedDatabase, Table
 
 # Where documents go whose workspace was deleted on another device meanwhile.
@@ -47,6 +48,10 @@ def _numbered(text: str, ending: str, limit: int) -> str:
 
 def _another_title(row: Mapping[str, Any], number: int) -> dict[str, Any]:
     return {"title": _numbered(row["title"], f" ({number})", TITLE_LIMIT)}
+
+
+def _another_skill(row: Mapping[str, Any], number: int) -> dict[str, Any]:
+    return {"title": _numbered(row["title"], f" ({number})", TITLE_CHARS)}
 
 
 def _another_tool(row: Mapping[str, Any], number: int) -> dict[str, Any]:
@@ -280,6 +285,35 @@ TABLES: dict[str, tuple[Table, ...]] = {
             cells=True,
         ),
     ),
+    "skills": (
+        Table(
+            "skills",
+            ("id",),
+            (
+                "id",
+                "title",
+                "applies",
+                "how",
+                "previous",
+                "is_on",
+                "draft",
+                "replaces",
+                "learned",
+                "created_at",
+                "changed_at",
+                "uses",
+                "last_used_at",
+                "deleted_at",
+            ),
+            cells=True,
+            keep=("how",),
+            same=(
+                "title = :title COLLATE NOCASE AND deleted_at IS NULL AND :deleted_at IS NULL"
+                " AND draft = 0 AND :draft = 0"
+            ),
+            another=_another_skill,
+        ),
+    ),
     "groot": (
         Table(
             "request_log",
@@ -402,6 +436,7 @@ def synced_databases(settings: Settings) -> list[SyncedDatabase]:
         "notebook": settings.workspace_path,
         "board": settings.board_path,
         "toolbox": settings.toolbox_path,
+        "skills": settings.skills_path,
         "groot": settings.db_path,
         "journal": settings.journal_path,
         "trace": settings.trace_db_path,

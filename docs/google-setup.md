@@ -79,4 +79,5 @@ turn `gmail` off to stop reading mail.
 - `invalid token`: the AI-agent box on the OAuth client isn't ticked.
 - `invalid_grant` after a week: the app is still in Testing; publish it and sign in again.
 - `insufficient scope`: you turned on mail or holds without signing in again.
+- Messages open but attachments don't: enable `gmail.googleapis.com` (step 2). Google's MCP server names a message's files but doesn't give them out, so Groot gets those from Gmail's own API, with the same read-only sign-in.
 - The MCP server rejects the account type: try the Workspace CLI instead. Only `integrations/google/` changes: write another `CalendarSource` or `MailSource`.

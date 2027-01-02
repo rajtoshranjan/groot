@@ -42,6 +42,7 @@ apart.
 | Today | `BoardToday.swift`, `Todos.swift`, `Reminders.swift`, `Tasks.swift` | `BoardToday.kt` |
 | Notebook, and what Groot knows about you | `BoardNotebook.swift`, `Workspace.swift`, `Memory.swift` | `BoardNotebook.kt` |
 | Tools Groot made | `MadeTools.swift` | `MadeTools.kt` |
+| Skills, on the same page | `Skills.swift` | `Skills.kt` |
 | Activity | `BoardActivity.swift`, `Tokens.swift` | `BoardActivity.kt` |
 | Settings: pages, names, search | `Settings.swift` | `Settings.kt`, `SettingsModel.kt` |
 | Devices | `Devices.swift` | `Devices.kt` |

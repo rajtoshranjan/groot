@@ -26,6 +26,7 @@ from groot.servers.tasks.store import Status, TaskStore
 from groot.storage.actions import ActionStore
 from groot.storage.database import connect
 from groot.storage.request_log import RequestLog
+from groot.storage.trace import Trace
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ServerSpec
@@ -505,6 +506,29 @@ async def test_the_user_is_told_when_it_could_not_be_done(settings: Settings) ->
     assert told.result.outcome == "error"
     assert told.result.answer == "I couldn't finish “Work out the long thing”: The model is down."
     assert rig.store.recent(finished=1)[0].status is Status.FAILED
+
+
+async def test_the_timeline_says_why_work_in_the_background_failed(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    ended: list[dict[str, Any]] = []
+    done = asyncio.Event()
+
+    async def failing() -> ModelTurn:
+        await done.wait()
+        raise LLMError("The model is down.")
+
+    monkeypatch.setattr(Trace, "end", lambda _, __, **how: ended.append(how))
+    async with rigged(settings, [failing]) as rig:
+        await rig.ask("Work out the long thing")
+
+        # Act
+        done.set()
+        await rig.told()
+
+    # Assert
+    assert ended[-1]["error"] == "The model is down."
 
 
 async def test_what_was_cut_off_by_a_restart_is_told_once(settings: Settings) -> None:

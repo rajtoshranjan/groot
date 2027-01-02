@@ -11,6 +11,12 @@ from groot.errors import AuthError
 
 Renew: TypeAlias = Callable[[], Awaitable[object]]
 
+# What the user is told where a device uses a sign-in that only the others renew.
+BORROWED = (
+    "Your other devices renew this sign-in, so it stops working here about an hour after they "
+    "go off. Sign in on this device, and Groot needs none of them for it."
+)
+
 
 class Renewals(Protocol):
     def renews(self, kind: str, how: Renew) -> None:

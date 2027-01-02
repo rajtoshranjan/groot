@@ -73,6 +73,17 @@ class NewWorkspace(BaseModel):
     summary: str = ""
 
 
+class SkillText(BaseModel):
+    """A skill as the user wrote it: in its three parts, or as a whole SKILL.md."""
+
+    title: str = ""
+    when: str = ""
+    how: str = ""
+    # The skill it is written over.
+    id: str = ""
+    file: str = ""
+
+
 class Access(BaseModel):
     """A website or folder, as a made tool lists it."""
 
@@ -102,6 +113,10 @@ class WhoAnswers(BaseModel):
     answer: bool
     # Whether other devices are there at all.
     others: bool
+
+
+class NextReminder(BaseModel):
+    at: datetime | None
 
 
 class HistoryItem(BaseModel):
@@ -142,10 +157,11 @@ def create_app(
                 log = services.request_log
                 scheduler = Scheduler(
                     services.handler.handle,
-                    schedules_from(settings),
+                    [one for one in schedules_from(settings) if one.job in services.handler.jobs],
                     settings.tz,
                     leads=group.master.leads,
                     shows=lambda: services.telling.enabled,
+                    shows_later=lambda: services.telling.enabled_later,
                     ran=lambda job, since: log.ran_since(f"timer:{job}", since),
                 )
                 group.master.busy = lambda: scheduler.busy
@@ -156,6 +172,7 @@ def create_app(
             await group.start()
             # Give local storage and device sync the CPU first, then warm up beside the API.
             beside.append(asyncio.create_task(services.handler.warm_up()))
+            beside.append(asyncio.create_task(services.bring_back()))
             try:
                 yield
             finally:
@@ -321,6 +338,11 @@ def create_app(
     async def list_reminders(svc: Svc) -> list[dict[str, Any]]:
         """The reminders still to come, soonest first."""
         return await svc.reminders.upcoming()
+
+    @app.get("/reminders/next", dependencies=protected)
+    async def next_reminder(svc: Svc) -> NextReminder:
+        """When something is next to be said, for a device that sleeps until then."""
+        return NextReminder(at=await svc.reminders.next_at())
 
     @app.post("/reminders/ring", dependencies=protected)
     async def ring_reminders(svc: Svc) -> EventResult | None:
@@ -651,6 +673,54 @@ def create_app(
     async def delete_tool(tool_id: str, svc: Svc) -> Response:
         try:
             await svc.toolbox.delete(tool_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/skills", dependencies=protected)
+    async def list_skills(svc: Svc) -> dict[str, Any]:
+        """How things are done for you: the skills, the drafts that wait, the deleted ones."""
+        return await svc.skills.listing()
+
+    @app.post("/skills", dependencies=protected)
+    async def write_skill(body: SkillText, svc: Svc) -> dict[str, Any]:
+        """Save a skill you wrote, or write over one."""
+        try:
+            if body.file:
+                return await svc.skills.add(body.file)
+            return await svc.skills.write(body.title, body.when, body.how, body.id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+
+    @app.post(
+        "/skills/{skill_id}/{action}",
+        dependencies=protected,
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    async def change_skill(
+        skill_id: str, action: Literal["keep", "on", "off", "back", "restore"], svc: Svc
+    ) -> Response:
+        """Keep a draft, turn a skill on or off, go back to its text before, or undelete it."""
+        try:
+            match action:
+                case "keep":
+                    await svc.skills.keep(skill_id)
+                case "on" | "off":
+                    await svc.skills.turn(skill_id, on=action == "on")
+                case "back":
+                    await svc.skills.go_back(skill_id)
+                case "restore":
+                    await svc.skills.restore(skill_id)
+        except ToolError as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete(
+        "/skills/{skill_id}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def delete_skill(skill_id: str, svc: Svc) -> Response:
+        try:
+            await svc.skills.delete(skill_id)
         except ToolError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
         return Response(status_code=status.HTTP_204_NO_CONTENT)

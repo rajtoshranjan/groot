@@ -5,11 +5,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from mcp.server.mcpserver import MCPServer
 
-from groot.core.actions import ActionError, ActionExecutor, ActionResult
+from groot.core.actions import DECIDE, ActionError, ActionExecutor, ActionResult
+from groot.core.devices import Devices
+from groot.domain.devices import Message
 from groot.domain.permissions import PermissionLevel
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
 from groot.storage.database import connect
@@ -38,12 +41,17 @@ class Desk:
         self.store = ActionStore(connect(home.settings.db_path), device=home.devices.here)
         self.actions = ActionExecutor(hub, self.store, ttl=TTL, devices=home.devices)
 
-    def propose(self, text: str = "Hello") -> PendingAction:
+    def propose(
+        self,
+        text: str = "Hello",
+        *,
+        permission: PermissionLevel = PermissionLevel.IRREVERSIBLE_WRITE,
+    ) -> PendingAction:
         return self.store.propose(
             request_id="r1",
             tool="post__send",
             arguments={"text": text},
-            permission=PermissionLevel.IRREVERSIBLE_WRITE,
+            permission=permission,
             tainted=True,
             now=now(),
         )
@@ -94,6 +102,38 @@ async def test_a_yes_on_another_device_runs_it_where_it_was_proposed(tmp_path: P
     # Assert
     assert (result.status, result.output) == (ActionStatus.EXECUTED, "sent")
     assert (mac.sent, pi.sent) == (["Hello"], [])
+
+
+@pytest.mark.parametrize(
+    ("permission", "waits"),
+    [
+        (PermissionLevel.IRREVERSIBLE_WRITE, 150.0),
+        # A page, and then the answer to what it was for.
+        (PermissionLevel.READ, 1800.0),
+    ],
+)
+async def test_a_yes_waits_as_long_as_what_follows_may_take(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, permission: PermissionLevel, waits: float
+) -> None:
+    # Arrange
+    waited: list[float] = []
+    ask = Devices.ask
+
+    async def asked(self: Devices, device: str, message: Message, *, wait: float) -> Message:
+        if message.get("ask") == DECIDE:
+            waited.append(wait)
+        return await ask(self, device, message, wait=wait)
+
+    monkeypatch.setattr(Devices, "ask", asked)
+    async with desks(tmp_path) as (mac, pi):
+        action = mac.propose(permission=permission)
+        await pi.has(action, ActionStatus.PENDING)
+
+        # Act
+        await pi.actions.confirm(action.id, now())
+
+    # Assert
+    assert waited == [waits]
 
 
 async def test_two_answers_at_once_run_it_once(tmp_path: Path) -> None:
@@ -346,3 +386,49 @@ async def test_one_proposed_before_there_were_others_is_this_devices(tmp_path: P
     found = store.get(old.id)
     assert found is not None
     assert found.device == "mac-data"
+
+
+@pytest.mark.parametrize(
+    ("server", "offered"),
+    [
+        # A web address somebody has to look at first, and any other look.
+        ({"module": "x", "addresses": ("url",)}, True),
+        ({"module": "x"}, False),
+        ({"module": "x", "addresses": ("url",), "internal_tools": ("look",)}, False),
+    ],
+)
+async def test_only_what_may_wait_for_a_yes_is_offered_anew(
+    tmp_path: Path, server: dict[str, Any], offered: bool
+) -> None:
+    # Arrange
+    spec = ServerSpec(name="post", permission=PermissionLevel.READ, **server)
+    reader = MCPServer("post")
+
+    @reader.tool()
+    def look(url: str) -> str:
+        """Look at it."""
+        return url
+
+    async with homes(tmp_path, "mac", "pi") as (mac, pi), ToolHub([(spec, reader)]) as hub:
+        there, here = Desk(mac, hub, []), Desk(pi, hub, [])
+        action = there.store.propose(
+            request_id="r1",
+            tool="post__look",
+            arguments={"url": "https://a.example"},
+            permission=PermissionLevel.READ,
+            tainted=True,
+            now=now(),
+        )
+        await here.has(action, ActionStatus.PENDING)
+        await mac.go_away()
+        mac.network.later(seconds=60)
+
+        # Act
+        with pytest.raises(ActionError) as refused:
+            await here.actions.confirm(action.id, now())
+
+        # Assert
+        assert ("waits here now" in str(refused.value)) is offered
+        assert (
+            len(here.store.pending()) == 1 and here.store.pending()[0].id != action.id
+        ) is offered

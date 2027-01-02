@@ -44,12 +44,19 @@ works too: **Add a Device** on the phone, **Scan…** on the Mac. Without a came
 - **Look at the screen or use other apps.** Groot never taps, types or reads outside its own app.
 - **Run tools it made, code, Claude Code, Codex or MCP servers that are a command.** A phone has no
   sandbox and starts no programs. With your computers as other devices, Groot asks them.
-- **Lead.** A phone sleeps too often to look after timers and sign-ins, so a computer does. Only one
+- **Lead.** A phone sleeps too often to look after timers and shared sign-ins, so a computer does. Only one
   that was on its own looks after them until a computer that joined takes over, about two minutes
-  later. When a reminder is due and no computer is there, the phone rings.
+  later. When a reminder or a timed to-do is due and no computer is there, the phone rings.
 - **The wake phrase and [Voice ID](voice-id.md).**
 
-A ChatGPT sign-in made on the phone stays on it. When you lose the phone, end that one at OpenAI:
+## When your computers are off
+
+The phone goes on by itself, if it can reach a model. With ChatGPT as your model, sign in on the phone too, once, under
+**Settings → Model**: the sign-in that came from your computer lasts an hour without it. Or add a model with a key under
+**Backup models** there, and the phone turns to that one by itself. The same goes for MCP
+servers that sign in through the browser. [What waits for a computer](devices.md#when-only-the-phone-is-on) is listed there.
+
+A sign-in made on the phone stays on it. When you lose the phone, end that one at OpenAI, or where the server is from:
 **It's Lost** on another device ends only the ones they share.
 
 ## Build it
@@ -161,8 +168,8 @@ A debug build has another key, so remove it from the phone before you install th
   tools in the usual order, uses permissions from the active registry and opens those servers on
   first use. Missing or unreadable metadata falls back to normal discovery. The app copies
   bundled configuration on install and update.
-- The alarms are the app's (`Alarms.kt`): one for the next reminder, set anew whenever the list
-  changes. When it rings, `groot reminders ring` decides whether this phone is the one to say it.
+- The alarms are the app's (`Alarms.kt`): one for the next reminder or timed to-do (`groot reminders next`), set anew whenever
+  the lists change. When it rings, `groot reminders ring` decides whether this phone is the one to say it.
 - `config/` is packed from the repository when the app is built. Never copy it, or anything else
   under `src/groot`, into `clients/android`.
 - Everything stays in the app's private storage and is left out of Android's backups. The service

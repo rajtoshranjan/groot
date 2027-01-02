@@ -40,6 +40,8 @@ EACH_WAITS = timedelta(seconds=20)
 BACK_AFTER = timedelta(minutes=2)
 # How long a device that woke looks for those who may have taken over.
 LOOK_FOR = timedelta(seconds=45)
+# How long it may take before it decides with what it has: what still comes is taken in beside.
+CATCH_UP_SECONDS = 20.0
 # How long one that gave up the role waits for the other to take it.
 YIELDS_FOR = timedelta(seconds=30)
 
@@ -51,7 +53,7 @@ class Master(Follower):
         store: MasterStore,
         *,
         can_lead: bool,
-        catch_up: Callable[[], Awaitable[None]],
+        catch_up: Callable[[], Coroutine[Any, Any, None]],
         clock: Callable[[], datetime],
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
@@ -103,13 +105,10 @@ class Master(Follower):
         """Whether what must happen once is this device's to do right now."""
         if not self._devices.others():
             return True
-        now = self._clock()
         return (
             self._state.holder == self._here
-            and self._settled
-            and self._beat_at is not None
-            and _within(SLEPT_AFTER, self._beat_at, now)
-            and (self._yields_until is None or now >= self._yields_until)
+            and self._knows()
+            and (self._yields_until is None or self._clock() >= self._yields_until)
         )
 
     async def left_to_this_device(self) -> bool:
@@ -147,6 +146,22 @@ class Master(Follower):
         if not self._devices.others():
             return True
         return self.leads() and (not self._state.stale or kind in self._state.fresh)
+
+    async def find_out(self, wait: float) -> None:
+        """Waits while this device, the master until now, asks the others how things stand
+        after a start or a sleep: until it has, it can't say what it may do."""
+        if self._beating is None or self._state.holder != self._here:
+            return
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(wait):
+                while not self._knows():
+                    self._changed.clear()
+                    await self._changed.wait()
+
+    def _knows(self) -> bool:
+        now = self._clock()
+        awake = self._beat_at is not None and _within(SLEPT_AFTER, self._beat_at, now)
+        return self._settled and awake
 
     def waits_for(self) -> list[str]:
         """Whom this device has to hear from before it renews a sign-in, by name."""
@@ -208,8 +223,11 @@ class Master(Follower):
             seen = self._clock() - timedelta(seconds=claim.seen_ago)
             self._holder_seen = max(seen, self._holder_seen or seen)
 
-    def caught_up(self, device: str) -> None:
+    def caught_up(self, device: str, since: datetime) -> None:
         """All that `device` has is here now, its sign-ins too."""
+        if since < self._up_since:
+            # It was asked before this one slept, and may have renewed one meanwhile.
+            return
         others = {other.id: other.here for other in self._devices.others()}
         claim = self._claims.get(device)
         if claim is None or device not in others:
@@ -298,11 +316,19 @@ class Master(Follower):
         """Asks the others how things stand, before anything is decided here."""
         try:
             await self._look_around(until)
-            await self._catch_up()
+            # Never cut off: a device may be put away half way, and nobody would lead meanwhile.
+            catching_up = self._do(self._catch_up())
+            await asyncio.wait({catching_up}, timeout=CATCH_UP_SECONDS)
+            if catching_up.done():
+                catching_up.result()
         except Exception:
             # It goes on with what it knows, or nobody would do what must happen once.
             log.exception("catching up with the other devices failed")
         self._settled = True
+        if self._knows():
+            # Not when it slept meanwhile: the next beat finds that out, and asks again.
+            self._decide(self._clock())
+        self._changed.set()
 
     async def _look_around(self, until: datetime) -> None:
         while True:
@@ -421,10 +447,11 @@ class Master(Follower):
             self._state = state
             self._store.keep(state)
 
-    def _do(self, work: Coroutine[Any, Any, None]) -> None:
+    def _do(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.create_task(work)
         self._beside.add(task)
         task.add_done_callback(self._beside.discard)
+        return task
 
 
 def _within(limit: timedelta, since: datetime, now: datetime) -> bool:

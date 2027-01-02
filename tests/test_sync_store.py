@@ -732,3 +732,30 @@ def test_whatever_happens_all_end_up_the_same(a: Copy, b: Copy, c: Copy, seed: i
     before = [copy.synced.upto() for copy in copies]
     together(*copies)
     assert [copy.synced.upto() for copy in copies] == before
+
+
+def test_deleted_words_leave_the_disk_once_nobody_reads_them(a: Copy, b: Copy) -> None:
+    # Arrange: something reads the other copy just as the deletion comes.
+    a.join(), b.join()
+    b.db.execute("PRAGMA journal_mode = WAL")
+    a.do("INSERT INTO notes (id, text) VALUES ('n', 'zanzibar')")
+    together(a, b)
+    reader = sqlite3.connect(b.path, isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute("SELECT * FROM notes").fetchall()
+    a.do("DELETE FROM notes")
+    b.pull(a)
+
+    # Act
+    while_read = b.synced.empty_log(), on_disk(b, b"zanzibar")
+    reader.close()
+    afterwards = b.synced.empty_log(), on_disk(b, b"zanzibar")
+
+    # Assert
+    assert while_read == (False, True)
+    assert afterwards == (True, False)
+
+
+def on_disk(copy: Copy, word: bytes) -> bool:
+    files = copy.path.parent.glob(f"{copy.path.name}*")
+    return any(word in file.read_bytes() for file in files)

@@ -23,6 +23,8 @@ LATELY = timedelta(minutes=10)
 USED_SECONDS = 2.0
 # What the user's phone asks as (docs/always-on.md): they aren't at the device it asks.
 PHONE = "phone"
+# What goes on with a question after a yes on a card, which may be another device's.
+CARD = "card"
 _IOREG = ("/usr/sbin/ioreg", "-c", "IOHIDSystem", "-r", "-k", "HIDIdleTime", "-d", "1")
 _IDLE = re.compile(rb'"HIDIdleTime" = (\d+)')
 
@@ -57,10 +59,10 @@ class Presence:
         devices.answers[USED] = self._answer
 
     def asked(self, event: UserMessage) -> None:
-        """A question says that the user is here, unless it came from a chat, a phone or
-        another machine that speaks for this one."""
+        """A question says that the user is here, unless it came from a chat, a phone, a
+        card or another machine that speaks for this one."""
         elsewhere = event.device is not None and event.device != self._devices.here
-        if not (event.away or elsewhere or event.client == PHONE):
+        if not (event.away or elsewhere or event.client in (PHONE, CARD)):
             self._asked_at = self._clock()
 
     async def since(self) -> float | None:

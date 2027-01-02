@@ -1,6 +1,7 @@
 """Browser sign-in (OAuth) for web address servers you add."""
 
 import argparse
+import asyncio
 import json
 import socket
 import stat
@@ -18,14 +19,21 @@ from mcp.server.mcpserver import MCPServer
 from mcp.shared.auth import AuthorizationCodeResult, OAuthClientInformationFull, OAuthToken
 from pydantic import ValidationError
 
+from groot.bootstrap import bring_back
 from groot.cli import cmd_mcp
 from groot.config import Settings
+from groot.core.group import Group
+from groot.core.lost import Lost
+from groot.core.restarts import Restarts
+from groot.core.signins import SignIns
 from groot.domain.permissions import PermissionLevel
-from groot.errors import AuthError, ConfigError, ToolError
+from groot.errors import AuthError, ConfigError, SignInElsewhere, ToolError
 from groot.tools import connect, manage, oauth
 from groot.tools.connect import ClientTarget
 from groot.tools.hub import ToolHub
 from groot.tools.registry import ADDED_DEFAULT, Registry, ServerSpec, load_servers, save_registry
+from tests.fake_network import until
+from tests.homes import homes
 
 pytestmark = pytest.mark.anyio
 
@@ -62,8 +70,8 @@ async def anyio_sleep() -> None:
     await sleep(0.02)
 
 
-def mcp_args(action: str, name: str) -> argparse.Namespace:
-    return argparse.Namespace(action=action, name=name, json=False)
+def mcp_args(action: str, name: str, *flags: str) -> argparse.Namespace:
+    return argparse.Namespace(action=action, name=name, json=False, here="--here" in flags)
 
 
 class SignInServer:
@@ -350,6 +358,8 @@ class Tracker(SignInServer):
         super().__init__()
         self.good = "issued-token"
         self.refreshes = True
+        # The server itself can't be reached; its sign-in service can.
+        self.down = False
         self.refreshed: list[str] = []
         # Every address that was asked for anything, with the token it was given.
         self.given: list[tuple[str, str]] = []
@@ -368,6 +378,8 @@ class Tracker(SignInServer):
                     200,
                     json={"access_token": self.good, "token_type": "Bearer", "expires_in": 3600},
                 )
+        if self.down and url == URL:
+            raise httpx2.ConnectError("out of reach")
         if url != URL or bearer != f"Bearer {self.good}":
             return super().__call__(httpx2.Request("GET", url, content=request.content))
         if request.method != "POST":
@@ -657,3 +669,251 @@ async def test_a_shared_sign_in_is_renewed_by_the_device_that_does_so(tmp_path: 
     # Assert
     assert renewals.asked == ["mcp tracker"]
     assert seen == ["mcp.example.test Bearer access-2"] * 2
+
+
+def borrowing(settings: Settings) -> Settings:
+    """A device that can't renew what it shares with others, as a phone."""
+    settings.shared_settings_path.touch()
+    return settings.model_copy(update={"can_be_master": False})
+
+
+def own(settings: Settings) -> Path:
+    return oauth.own_dir(settings.mcp_auth_dir)
+
+
+async def test_a_device_uses_the_sign_in_it_has_to_itself(tmp_path: Path, tracker: Tracker) -> None:
+    # Arrange
+    signed_in_as(tmp_path, "tracker", "shared")
+    signed_in_as(oauth.own_dir(tmp_path), "tracker", "its-own")
+    tracker.good = "its-own"
+    renewals = Elsewhere(tmp_path)
+
+    # Act
+    async with ToolHub.from_specs([yours()], auth_dir=tmp_path, renewals=renewals) as hub:
+        found = await search(hub)
+
+    # Assert
+    assert found == "found it"
+    assert set(tracker.given) == {(URL, "Bearer its-own")}
+
+
+async def test_one_for_an_address_the_server_no_longer_has_is_not_used(tmp_path: Path) -> None:
+    # Arrange
+    signed_in_as(tmp_path, "tracker")
+    moved = yours(url="https://elsewhere.example.test/mcp")
+    signed_in_as(oauth.own_dir(tmp_path), "tracker")
+
+    # Act
+    used = oauth.used_dir(tmp_path, moved)
+
+    # Assert
+    assert used == tmp_path
+
+
+@pytest.mark.usefixtures("browser")
+@pytest.mark.parametrize("flags", [[], ["--here"]])
+def test_signing_in_where_it_cannot_be_renewed_keeps_it_there(
+    settings: Settings, tracker: Tracker, flags: list[str]
+) -> None:
+    # Arrange
+    there = borrowing(settings) if not flags else settings
+    save_registry(Registry(builtin=(), added=(yours(),)), settings.added_servers_path)
+
+    # Act
+    cmd_mcp(there, mcp_args("login", "tracker", *flags))
+
+    # Assert
+    assert tracker.registered == 1
+    assert oauth.signed_in(own(settings), yours())
+    assert not oauth.signed_in(settings.mcp_auth_dir, yours())
+
+
+@pytest.mark.parametrize(("flags", "shared_stays"), [([], False), (["--here"], True)])
+def test_signing_out_here_leaves_the_others_signed_in(
+    settings: Settings, flags: list[str], shared_stays: bool
+) -> None:
+    # Arrange
+    save_registry(Registry(builtin=(), added=(yours(),)), settings.added_servers_path)
+    signed_in_as(settings.mcp_auth_dir, "tracker")
+
+    # Act
+    cmd_mcp(settings, mcp_args("logout", "tracker", *flags))
+
+    # Assert
+    assert oauth.signed_in(settings.mcp_auth_dir, yours()) is shared_stays
+
+
+@pytest.mark.parametrize("has_its_own", [False, True])
+def test_a_sign_in_that_others_renew_is_listed_as_theirs(
+    settings: Settings, has_its_own: bool
+) -> None:
+    # Arrange
+    registry = Registry(builtin=(), added=(yours(), yours("plain", auth=None)))
+    signed_in_as(settings.mcp_auth_dir, "tracker")
+    if has_its_own:
+        signed_in_as(own(settings), "tracker")
+
+    # Act
+    rows = manage.listing(registry, auth_dir=settings.mcp_auth_dir, borrows=True)
+
+    # Assert
+    assert [row["signed_in"] for row in rows] == [True, None]
+    assert [bool(row["borrowed"]) for row in rows] == [not has_its_own, False]
+
+
+def test_a_removed_server_leaves_no_sign_in_of_either_kind(settings: Settings) -> None:
+    # Arrange
+    save_registry(Registry(builtin=(), added=(yours(),)), settings.added_servers_path)
+    for folder in (settings.mcp_auth_dir, own(settings)):
+        signed_in_as(folder, "tracker")
+
+    # Act
+    cmd_mcp(settings, mcp_args("remove", "tracker"))
+
+    # Assert
+    assert not oauth.signed_in(settings.mcp_auth_dir, yours())
+    assert not oauth.signed_in(own(settings), yours())
+
+
+def test_one_removed_on_another_device_leaves_none_here(settings: Settings) -> None:
+    # Arrange
+    for name in ("tracker", "kept"):
+        signed_in_as(own(settings), name)
+
+    # Act
+    oauth.forget_others(settings.mcp_auth_dir, {"kept"})
+
+    # Assert
+    assert [path.stem for path in own(settings).glob("*")] == ["kept"]
+
+
+class Renews:
+    """The device that renews for all: it notes what it can renew, and how."""
+
+    def __init__(self) -> None:
+        self.how: dict[str, Any] = {}
+
+    def renews(self, kind: str, how: Any) -> None:
+        self.how[kind] = how
+
+    def certain(self) -> bool:
+        return True
+
+    async def renewed_elsewhere(self, kind: str) -> bool:
+        return False
+
+
+@pytest.mark.usefixtures("browser")
+async def test_a_server_that_runs_on_another_device_only_is_renewed_for_it(
+    tmp_path: Path, tracker: Tracker
+) -> None:
+    # Arrange
+    await oauth.sign_in(yours(), tmp_path)
+    expire(tmp_path)
+    renewals = Renews()
+    there = yours(only_on="laptop")
+
+    # Act
+    async with ToolHub.from_specs(
+        [there], auth_dir=tmp_path, renewals=renewals, here="desktop"
+    ) as hub:
+        await renewals.how["mcp tracker"]()
+
+    # Assert
+    assert hub.specs() == []
+    assert tracker.refreshed == ["refresh-1"]
+
+
+@pytest.mark.usefixtures("browser")
+async def test_a_sign_in_is_renewed_though_the_server_is_out_of_reach(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: Tracker
+) -> None:
+    # Arrange
+    await oauth.sign_in(yours(), tmp_path)
+    expire(tmp_path)
+    tracker.down = True
+    signer = oauth.shared(yours(), tmp_path, Renews())
+
+    # Act
+    await signer.use()
+
+    # Assert
+    assert tracker.refreshed == ["refresh-1"]
+
+
+class Refused(Renews):
+    """Another device renews it, and is off."""
+
+    async def renewed_elsewhere(self, kind: str) -> bool:
+        raise SignInElsewhere("pc renews the sign-in, and can't be reached now.")
+
+
+@pytest.mark.usefixtures("browser", "tracker")
+async def test_a_server_skipped_for_a_sign_in_others_renew_is_remembered(tmp_path: Path) -> None:
+    # Arrange
+    await oauth.sign_in(yours(), tmp_path)
+    expire(tmp_path)
+    servers = [yours(), yours("signed_out")]
+
+    # Act
+    async with ToolHub.from_specs(servers, auth_dir=tmp_path, renewals=Refused()) as hub:
+        problems = dict(hub.problems)
+
+    # Assert
+    assert [server.name for server in hub.signs_in_later] == ["tracker"]
+    assert problems["tracker"].endswith("from Settings → MCP Servers")
+    assert "not signed in" in problems["signed_out"]
+
+
+async def nothing_lost() -> Lost:
+    return Lost()
+
+
+@pytest.mark.usefixtures("browser")
+@pytest.mark.parametrize("phone_is_off", [False, True])
+async def test_a_master_gets_its_servers_back_once_it_knows_that_it_still_is(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tracker: Tracker, phone_is_off: bool
+) -> None:
+    monkeypatch.setattr("groot.core.signins.LOOK_EVERY", 0.005)
+    async with homes(tmp_path, "mac", "phone", never_lead={"phone"}) as (mac, phone):
+        # Arrange: it starts with an access that ran out, before it has asked the phone.
+        await until(mac.master.leads)
+        await mac.master.close()
+        auth_dir, restarted = mac.settings.mcp_auth_dir, asyncio.Event()
+        await oauth.sign_in(yours(), auth_dir)
+        expire(auth_dir)
+        if phone_is_off:
+            await phone.go_away()
+            mac.network.later(hours=8)
+        master = mac.new_master()
+        sign_ins = SignIns(mac.devices, master, share=mac.sync.take_in, fetch=mac.sync.fetch)
+        restarts = Restarts(sleep=lambda _: asyncio.sleep(0))
+        restarts.how = restarted.set
+        group = Group(
+            mac.devices,
+            mac.sync,
+            master,
+            sign_ins,
+            restarts,
+            end_sign_ins=nothing_lost,
+            borrowed=str,
+        )
+
+        # Act
+        async with ToolHub.from_specs([yours()], auth_dir=auth_dir, renewals=sign_ins) as hub:
+            at_first = hub.specs()
+            back = asyncio.create_task(bring_back(hub, group))
+            await master.start()
+            while not restarted.is_set():
+                mac.network.later(seconds=5)
+                await asyncio.sleep(0.01)
+            await back
+        async with ToolHub.from_specs([yours()], auth_dir=auth_dir, renewals=sign_ins) as hub:
+            afterwards = [tool.name for tool in hub.specs()]
+        await restarts.close()
+        await master.close()
+
+        # Assert
+        assert at_first == []
+        assert afterwards == ["tracker__search"]
+        assert tracker.refreshed == ["refresh-1"]

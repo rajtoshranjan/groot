@@ -53,8 +53,8 @@ object Groot {
     suspend fun restart(): Output = call("restart")
 
     /** Runs `groot <arguments>`. Anything sensitive goes in `input`, its stdin. */
-    suspend fun run(vararg arguments: String, input: String = ""): Output =
-        call("run", asked(arguments), if (input.isEmpty()) "" else input + "\n")
+    suspend fun run(vararg arguments: String, input: String? = null): Output =
+        call("run", asked(arguments), if (input == null) "" else input + "\n")
 
     /** Ends a sign-in that still waits for the browser. */
     suspend fun callOff(vararg arguments: String): Output = call("call_off", asked(arguments))

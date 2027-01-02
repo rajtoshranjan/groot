@@ -28,7 +28,7 @@ import httpx2
 from groot.callback import wait_for_callback
 from groot.config import Settings
 from groot.domain.signins import Renewals
-from groot.errors import AuthError
+from groot.errors import AuthError, SignInElsewhere
 from groot.machine import or_run
 from groot.storage.files import exclusively, write_private
 
@@ -50,6 +50,8 @@ CALLBACK_PATH = "/auth/callback"
 REDIRECT_PORT = 1455
 # Refresh this long before the access token actually expires.
 EXPIRY_MARGIN_SECONDS = 120
+# When it can't be renewed now, it is used for as long as it has this much left.
+STILL_GOOD_SECONDS = 15
 # Refresh errors after which only a new sign-in helps.
 SIGNED_OUT_ERRORS = frozenset(
     {
@@ -61,7 +63,8 @@ SIGNED_OUT_ERRORS = frozenset(
         "refresh_token_reused",
     }
 )
-LOGIN_HINT = "sign in under Settings → Model" + or_run("chatgpt-login")
+LOGIN_AT = "under Settings → Model"
+LOGIN_HINT = f"sign in {LOGIN_AT}" + or_run("chatgpt-login")
 # What the user's devices call this sign-in among them.
 SIGN_IN = "chatgpt"
 
@@ -208,6 +211,20 @@ def sign_in_path(settings: Settings) -> Path:
     return here if is_signed_in(here) else settings.chatgpt_auth_path
 
 
+def login_path(settings: Settings, *, here: bool) -> Path:
+    """Where signing in keeps what it gets: with the one your devices share, unless it is for
+    this device alone (`here`), as the one it has now may be."""
+    own = settings.chatgpt_device_auth_path
+    return own if here or is_signed_in(own) else settings.chatgpt_auth_path
+
+
+def uses_shared(settings: Settings) -> bool:
+    """Whether this device is signed in, and only with what your devices share."""
+    return sign_in_path(settings) != settings.chatgpt_device_auth_path and is_signed_in(
+        settings.chatgpt_auth_path
+    )
+
+
 def verify_id_token(token: str, *, client_id: str, nonce: str) -> dict[str, Any]:
     """Check the ID token's signature, issuer, audience, expiry and nonce."""
     import jwt
@@ -260,7 +277,7 @@ class ChatGPTTokens:
         return await asyncio.shield(self._renewal)
 
     async def _renew(self) -> str:
-        if self.renewals is not None and await self.renewals.renewed_elsewhere(SIGN_IN):
+        if self.renewals is not None and await self._renewed_elsewhere(self.renewals):
             data = _read(self._path)
             if "access_token" not in data:
                 raise AuthError(f"the ChatGPT sign-in has ended; {LOGIN_HINT}")
@@ -291,6 +308,17 @@ class ChatGPTTokens:
         payload = _token_payload(response)
         _write(self._path, _with_tokens(data, payload))
         return str(payload["access_token"])
+
+    async def _renewed_elsewhere(self, renewals: Renewals) -> bool:
+        """Whether what is in the file now is what to use, so that nothing is renewed here."""
+        try:
+            return await renewals.renewed_elsewhere(SIGN_IN)
+        except AuthError as exc:
+            if _read(self._path).get("expires_at", 0) - STILL_GOOD_SECONDS > time.time():
+                return True
+            if isinstance(exc, SignInElsewhere):
+                raise SignInElsewhere(f"{exc} {LOGIN_AT}") from None
+            raise
 
     def _renewed(self, renewal: asyncio.Task[str]) -> None:
         self._renewal = None

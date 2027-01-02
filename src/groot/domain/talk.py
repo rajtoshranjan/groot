@@ -19,5 +19,7 @@ class Note(BaseModel):
     tainted: bool = False
     # A question with its answer, not something done without the model.
     exchange: bool = False
+    # Web addresses the user said yes to: they may be opened (domain/addresses.py).
+    opens: tuple[str, ...] = ()
     # The name of the device it happened on. Empty for somebody with one device.
     device: str = Field(default="", max_length=100)

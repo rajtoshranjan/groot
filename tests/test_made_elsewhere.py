@@ -349,3 +349,22 @@ def test_only_tools_with_a_folder_belong_to_a_device(tmp_path: Path) -> None:
 
     # Assert
     assert tool.folders_on == ""
+
+
+async def test_a_timer_waits_for_the_device_with_the_server_it_uses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    async with desks(tmp_path) as (_, pi):
+        script = "async def main():\n    return await board__post(text='hello')"
+        await pi.keep("uses_board", script, folders=[], uses=["board__post"])
+        await pi.every_minute("uses_board")
+        monkeypatch.setattr(pi.hub, "comes_back", lambda name: name == "board__post")
+
+        # Act
+        looks = [await pi.look() for _ in range(3)]
+
+        # Assert
+        assert [look.summary for look in looks] == ["Nothing due."] * 3
+        assert [timer.failures for timer in pi.store.timers()] == [0]
+        assert pi.notifier.sent == []

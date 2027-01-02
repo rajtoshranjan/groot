@@ -126,13 +126,15 @@ struct Reply: Decodable {
     let outcome: String?
     /// An emoji for talk that wasn't meant for Groot, now and then; then there is no answer.
     let reaction: String?
+    /// About how it was answered, such as by another model: shown under it, never read aloud.
+    let note: String?
 
     /// The work goes on without the user: how it ended comes later, through
     /// the voice runtime (`finished`).
     var goesOn: Bool { outcome == "background" }
 
     enum CodingKeys: String, CodingKey {
-        case answer, proposals, speak, outcome, reaction
+        case answer, proposals, speak, outcome, reaction, note
         case clientActions = "client_actions"
     }
 
@@ -144,6 +146,7 @@ struct Reply: Decodable {
         speak = try values.decodeIfPresent(Bool.self, forKey: .speak) ?? true
         outcome = try values.decodeIfPresent(String.self, forKey: .outcome)
         reaction = try values.decodeIfPresent(String.self, forKey: .reaction).flatMap { $0.isEmpty ? nil : $0 }
+        note = try values.decodeIfPresent(String.self, forKey: .note).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     var fill: String? { clientActions.first { $0.kind == "fill" }?.text }
@@ -165,6 +168,9 @@ struct Proposal: Decodable {
 
     /// Whether it saves a tool Groot wrote for itself, which has a card of its own.
     var isMadeTool: Bool { tool.hasPrefix("toolbox__save_tool") }
+
+    /// Whether it only opens a web address, and goes on with the question it was for.
+    var opensAddress: Bool { permission == "read" }
 
     /// The tool in words: `rules__create_hold` is "Create hold".
     var title: String {
@@ -188,6 +194,7 @@ struct Proposal: Decodable {
         case "reversible_write": "Changes something outside Groot. You can undo it."
         case "irreversible_write": "Changes something outside Groot. It can't be undone."
         case "physical": "Acts on something in the physical world."
+        case "read": "Opens this address. The website sees everything that is in it."
         default: "Permission: \(permission)."
         }
     }
@@ -253,7 +260,7 @@ struct Proposal: Decodable {
             uses: arguments["uses"]?.items ?? [])
     }
 
-    private static let leading = ["current_title", "current_start", "title", "summary", "subject", "to", "text", "start", "end", "due"]
+    private static let leading = ["current_title", "current_start", "title", "summary", "subject", "when", "to", "url", "text", "start", "end", "due"]
 
     private static func rank(_ key: String) -> Int { leading.firstIndex(of: key) ?? leading.count }
 

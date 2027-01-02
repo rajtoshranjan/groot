@@ -148,9 +148,14 @@ def test_your_server_cannot_take_a_built_in_name(tmp_path: Path) -> None:
     # Arrange
     path = write(tmp_path / "servers.toml", '[servers.rules]\ncommand = "x"\n')
 
-    # Act & Assert
+    # Act
+    registry = load_registry(BUILTIN, path)
+
+    # Assert
+    assert not found(registry, "rules").added
+    assert found(registry, "my_rules").added
     with pytest.raises(ConfigError, match="Groot's own"):
-        load_registry(BUILTIN, path)
+        registry.with_added(added("rules"))
 
 
 def test_saving_round_trips_odd_values_owner_only(tmp_path: Path) -> None:

@@ -50,12 +50,14 @@ struct DeviceListing: Decodable {
     let wasRemoved: Bool
     /// Whether one of them needs no battery.
     let alwaysOn: Bool
+    /// What the model's sign-in here needs the others for, as a sentence.
+    let borrowed: String
     let work: [Work]
     /// While this Mac is alone: whether Groot knows anything on it yet.
     let hasData: Bool
 
     enum CodingKeys: String, CodingKey {
-        case devices, waiting, work
+        case devices, waiting, work, borrowed
         case invitingUntil = "inviting_until"
         case wasRemoved = "was_removed"
         case alwaysOn = "always_on"
@@ -85,7 +87,7 @@ struct DeviceListing: Decodable {
             {"id": "ab", "name": "Pi", "system": "Debian 13", "this": false, "live": true, "seen_at": null, "can": [], "master": false, "problem": ""},
             {"id": "cd", "name": "Office", "system": "Ubuntu", "this": false, "live": false, "seen_at": "2026-12-28T00:37:08.555822+05:30", "can": [], "master": false, "problem": "It has another version of Groot. Update both to share data again."},
             {"id": "ef", "name": "New", "system": "Ubuntu", "this": false, "live": false, "seen_at": null, "can": [], "master": false, "problem": ""}],
-            "waiting": [{"id": "aa", "name": "Desk", "system": "Ubuntu"}], "inviting_until": "2026-12-28T00:47:08+05:30", "was_removed": false, "always_on": true, "has_data": false,
+            "waiting": [{"id": "aa", "name": "Desk", "system": "Ubuntu"}], "inviting_until": "2026-12-28T00:47:08+05:30", "was_removed": false, "always_on": true, "borrowed": "", "has_data": false,
             "work": [{"id": "r1", "title": "Tidy the parser", "needs": "Claude Code", "asked": "2026-12-28T00:37:08+05:30"}]}
             """
         let listing = read(sent)
@@ -385,6 +387,13 @@ struct DevicesPane: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 4)
+            }
+            if !listing.borrowed.isEmpty {
+                Text(listing.borrowed)
+                    .font(Typeface.detail)
+                    .foregroundStyle(Palette.problem)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             }
         }
     }

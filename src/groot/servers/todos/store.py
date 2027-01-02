@@ -35,6 +35,7 @@ class Todo:
     due_at: datetime | None
     created_at: datetime
     workspace_ref: str | None = None
+    nudged: bool = False
 
 
 class TodoStore:
@@ -105,7 +106,8 @@ class TodoStore:
 
     def _select(self, where: str, *params: str) -> list[Todo]:
         rows = self._conn.execute(
-            f"SELECT id, text, due_at, created_at, workspace_ref FROM todos {where}", params
+            f"SELECT id, text, due_at, created_at, workspace_ref, nudged_at FROM todos {where}",
+            params,
         )
         return [
             Todo(
@@ -114,6 +116,7 @@ class TodoStore:
                 due_at=datetime.fromisoformat(r["due_at"]) if r["due_at"] else None,
                 created_at=datetime.fromisoformat(r["created_at"]),
                 workspace_ref=r["workspace_ref"],
+                nudged=r["nudged_at"] is not None,
             )
             for r in rows
         ]

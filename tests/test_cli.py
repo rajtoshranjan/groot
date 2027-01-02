@@ -19,10 +19,13 @@ from groot.cli import (
     cmd_confirm,
     cmd_devices,
     cmd_reminders,
+    cmd_settings,
+    cmd_skills,
     cmd_tasks,
     cmd_tools,
 )
 from groot.config import Settings
+from groot.domain.skills import Skill, from_markdown
 from groot.errors import GrootError
 
 
@@ -100,6 +103,30 @@ RATE_TOOL = {
 }
 
 
+def _skill(id: str, title: str, when: str, **more: object) -> dict[str, object]:
+    return {
+        "id": id,
+        "title": title,
+        "when": when,
+        "how": "1. Numbers\n2. Risks",
+        "on": True,
+        **more,
+    }
+
+
+SKILLS = {
+    "drafts": [
+        _skill("d1", "Weekly report", "On Fridays", changes="Weekly report"),
+        _skill("d2", "Renew the permit", "When it runs out", changes=""),
+    ],
+    "skills": [
+        _skill("s1", "Weekly report", "When asked for it"),
+        _skill("s2", "Book a train", "When a train is needed", on=False),
+    ],
+    "deleted": [{"id": "s3", "title": "Old way", "when": "Never"}],
+}
+
+
 class Service:
     """Stands in for the running service and keeps what was asked of it."""
 
@@ -116,6 +143,8 @@ class Service:
             return {"tools": [RATE_TOOL], "deleted": [gone], "why_not": ""}
         if (method, path) == ("GET", "/reminders"):
             return self._reminders
+        if (method, path) == ("GET", "/skills"):
+            return SKILLS
         self.asked.append((method, path, payload))
         return {"status": "executed", "output": "first\nsecond"}
 
@@ -135,6 +164,167 @@ def test_tools_lists_what_each_may_read(
     assert "may read: api.example.com" in shown
     assert "timer [t1] Rupee: every day at 09:00" in shown
     assert "dice (deleted)" in shown
+
+
+def test_skills_lists_what_waits_first(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    Service(monkeypatch)
+
+    # Act
+    cmd_skills(settings, _parser().parse_args(["skills"]))
+
+    # Assert
+    assert capsys.readouterr().out.splitlines() == [
+        "[d1] Weekly report (draft, would change “Weekly report”): On Fridays",
+        "[d2] Renew the permit (draft, waits for you): When it runs out",
+        "[s1] Weekly report: When asked for it",
+        "[s2] Book a train (off): When a train is needed",
+        "[s3] Old way (deleted): Never",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("words", "asked"),
+    [
+        # A draft that would change a skill is called the same as that one.
+        (["off", "Weekly report"], ("POST", "/skills/s1/off")),
+        (["back", "weekly REPORT"], ("POST", "/skills/s1/back")),
+        (["delete", "Weekly report"], ("DELETE", "/skills/s1")),
+        (["keep", "Weekly report"], ("POST", "/skills/d1/keep")),
+        (["delete", "d1"], ("DELETE", "/skills/d1")),
+        (["delete", "Renew the permit"], ("DELETE", "/skills/d2")),
+        (["restore", "Old way"], ("POST", "/skills/s3/restore")),
+    ],
+)
+def test_a_skill_is_found_by_its_title_for_what_is_done_with_it(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, words: list[str], asked: tuple[str, str]
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+
+    # Act
+    cmd_skills(settings, _parser().parse_args(["skills", *words]))
+
+    # Assert
+    assert [(method, path) for method, path, _ in service.asked] == [asked]
+
+
+def test_with_no_skills_yet_it_says_how_to_teach_one(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    nothing: dict[str, list[object]] = {"skills": [], "drafts": [], "deleted": []}
+    monkeypatch.setattr(client, "request", lambda *_: nothing)
+
+    # Act
+    cmd_skills(settings, _parser().parse_args(["skills"]))
+
+    # Assert
+    assert "no skills yet" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("words", "asked"),
+    [
+        (["keep", "d1"], ("POST", "/skills/d1/keep", None)),
+        # A draft and a skill of one title: what waits is meant.
+        (["keep", "weekly report"], ("POST", "/skills/d1/keep", None)),
+        (["off", "s1"], ("POST", "/skills/s1/off", None)),
+        (["on", "BOOK a train"], ("POST", "/skills/s2/on", None)),
+        (["back", "s1"], ("POST", "/skills/s1/back", None)),
+        (["delete", "Book a train"], ("DELETE", "/skills/s2", None)),
+        (["restore", "old way"], ("POST", "/skills/s3/restore", None)),
+    ],
+)
+def test_skills_changes_one(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    words: list[str],
+    asked: tuple[str, str, object],
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+
+    # Act
+    cmd_skills(settings, _parser().parse_args(["skills", *words]))
+
+    # Assert
+    assert service.asked == [asked]
+
+
+@pytest.mark.parametrize("words", [["off", "nope"], ["restore", "s1"], ["show", "s3"]])
+def test_skills_knows_only_those_that_are_there(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, words: list[str]
+) -> None:
+    # Arrange
+    Service(monkeypatch)
+    args = _parser().parse_args(["skills", *words])
+
+    # Act & Assert
+    with pytest.raises(GrootError, match="no skill"):
+        cmd_skills(settings, args)
+
+
+def test_a_skill_is_shown_as_the_file_it_can_be_added_from(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+    cmd_skills(settings, _parser().parse_args(["skills", "show", "s1"]))
+    file = tmp_path / "SKILL.md"
+    file.write_text(capsys.readouterr().out)
+
+    # Act
+    cmd_skills(settings, _parser().parse_args(["skills", "add", str(file)]))
+
+    # Assert
+    _, _, sent = service.asked[0]
+    assert isinstance(sent, dict)
+    assert from_markdown(sent["file"]) == Skill(
+        title="Weekly report", when="When asked for it", how="1. Numbers\n2. Risks"
+    )
+
+
+def test_what_an_app_sends_of_a_skill_arrives_whole(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+    skill = {"title": "A", "when": "B", "how": "1. “One”\n2. Two", "id": "s1"}
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(skill) + "\n"))
+
+    # Act
+    cmd_skills(settings, _parser().parse_args(["skills", "save"]))
+
+    # Assert
+    assert service.asked == [("POST", "/skills", skill)]
+
+
+@pytest.mark.parametrize(
+    ("words", "typed", "why"),
+    [
+        (["add", "nowhere.md"], "", "can't be read"),
+        (["add"], "  \n", "expected a skill"),
+        (["save"], "not json\n", "expected a line of JSON"),
+        (["save"], "", "expected a line of JSON"),
+    ],
+)
+def test_a_skill_that_can_not_be_read_says_why(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, words: list[str], typed: str, why: str
+) -> None:
+    # Arrange
+    Service(monkeypatch)
+    monkeypatch.setattr("sys.stdin", io.StringIO(typed))
+    args = _parser().parse_args(["skills", *words])
+
+    # Act & Assert
+    with pytest.raises(GrootError, match=why):
+        cmd_skills(settings, args)
 
 
 def test_a_question_that_may_go_on_alone_says_where_to_tell_the_answer(
@@ -157,6 +347,37 @@ def test_a_question_that_may_go_on_alone_says_where_to_tell_the_answer(
     here, again, waiting = events
     assert here["device"] == again["device"] == client.device_id(settings)
     assert "device" not in waiting
+
+
+def test_that_another_model_answered_is_said_under_the_answer(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    reply = {"answer": "Tuesday.", "note": "The limit is reached. spare answered instead."}
+    monkeypatch.setattr(client, "ask", lambda settings, event: reply)
+
+    # Act
+    cmd_ask(settings, _parser().parse_args(["ask", "What day is it?"]))
+
+    # Assert
+    shown = capsys.readouterr().out
+    assert shown == "Tuesday.\n\n(The limit is reached. spare answered instead.)\n"
+
+
+def test_an_emptied_list_is_saved_as_nothing(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Arrange: as the apps send it.
+    env = tmp_path / ".env"
+    env.write_text("GROOT_TIMEZONE=UTC\nGROOT_BACKUP_MODELS=anthropic\n")
+    monkeypatch.setattr("groot.settings_catalog.env_file", lambda: env)
+    monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
+
+    # Act
+    cmd_settings(settings, _parser().parse_args(["settings", "set", "backup_models"]))
+
+    # Assert
+    assert Settings(_env_file=env).backup_models == ""
 
 
 def test_a_damaged_device_id_is_said_to_be_so(settings: Settings) -> None:
@@ -470,6 +691,7 @@ def listed(*devices: dict[str, Any], **more: Any) -> dict[str, Any]:
         "inviting_until": None,
         "was_removed": False,
         "always_on": True,
+        "borrowed": "",
         "has_data": False,
         "work": [],
     }

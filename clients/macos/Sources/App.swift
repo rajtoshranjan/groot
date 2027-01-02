@@ -313,11 +313,15 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     if result != "Filled." { tell(result) }
                 }
             }
-            if let proposal = reply.proposals.first {
+            if let note = reply.note, !reply.proposals.isEmpty {
+                // What is said only once, with the card one click further.
+                let answer = Answer(question: voiceQuestion, text: reply.answer, note: note, waiting: reply.proposals)
+                panel.show(.answer(answer), focus: false)
+            } else if let proposal = reply.proposals.first {
                 panel.show(.review(proposal))
             } else {
                 // Beside the buddy, never taking the keyboard from the app in front.
-                tell(reply.answer, question: voiceQuestion)
+                tell(reply.answer, question: voiceQuestion, note: reply.note)
             }
             Task { await refreshProposals() }
         case "finished":
@@ -345,14 +349,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             await refreshProposals()
             if reply.proposals.isEmpty {
-                tell(reply.answer, question: question, heading: question)
+                tell(reply.answer, question: question, note: reply.note, heading: question)
                 return
             }
             panel.whenFree { [weak self] in
                 guard let self else { return }
                 // Some may have been decided from the menu by now.
                 let waiting = reply.proposals.filter { asked in self.proposals.contains { $0.id == asked.id } }
-                let answer = Answer(question: question, text: reply.answer, note: nil, waiting: waiting)
+                let answer = Answer(question: question, text: reply.answer, note: reply.note, waiting: waiting)
                 self.panel.show(.answer(answer), focus: false)
             }
         }
@@ -437,7 +441,9 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             setStatus(.idle)
             // The next question may be half typed by now.
             if !panel.isInUse { panel.model.draft = "" }
-            let note = filled.map { $0 == "Filled." ? "Typed into the field you were in." : $0 }
+            let typed = filled.map { $0 == "Filled." ? "Typed into the field you were in." : $0 }
+            let notes = [typed, reply.note].compactMap { $0 }
+            let note = notes.isEmpty ? nil : notes.joined(separator: "\n")
             if reply.proposals.isEmpty {
                 tell(reply.answer, question: question, note: note)
             } else {
@@ -536,6 +542,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             if run {
                 if proposal.isMadeTool { tell("Running it. I’ll show you what it returns.") }
+                if proposal.opensAddress { tell("Opening it. I’ll answer once I’ve read it.") }
                 await carryOut(proposal)
             } else {
                 let output = await Groot.run(["reject", proposal.id])
@@ -800,6 +807,7 @@ enum Main {
             let annotate = AnnotationTests.run()
             let review = ReviewCountdown.selfTest()
             let made = MadeTool.selfTest()
+            let skills = Skill.selfTest()
             let devices = DeviceListing.selfTest()
             let codes = Codes.selfTest()
             let voice = VoiceIDStatus.selfTest()
@@ -809,7 +817,7 @@ enum Main {
             let board = MainActor.assumeIsolated { BoardTests.run() }
             Task { @MainActor in
                 let moves = await WindowMove.selfTest()
-                exit(moves && fill && control && confirm && consent && input && held && names && apps && menus && annotate && review && made && devices && codes && voice && geometry && logs && buddy && board ? 0 : 1)
+                exit(moves && fill && control && confirm && consent && input && held && names && apps && menus && annotate && review && made && skills && devices && codes && voice && geometry && logs && buddy && board ? 0 : 1)
             }
             dispatchMain()
         }

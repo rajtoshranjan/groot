@@ -19,6 +19,7 @@ import httpx2
 from groot.config import Effort, Settings
 from groot.errors import LLMError
 from groot.llm.base import (
+    NO_WORDS,
     SCREENSHOT_LIMIT,
     SCREENSHOT_REMOVED,
     SCREENSHOTS_KEPT,
@@ -33,6 +34,7 @@ from groot.llm.base import (
     ToolOutcome,
     ToolSpec,
     Usage,
+    retries,
     without_pictures,
 )
 from groot.llm.openai import load_openai, mapped_errors
@@ -65,7 +67,9 @@ def _client(settings: Settings) -> openai.AsyncOpenAI:
     import openai
 
     key = settings.compat_api_key.get_secret_value() or NO_KEY
-    return openai.AsyncOpenAI(base_url=settings.compat_base_url, api_key=key)
+    return openai.AsyncOpenAI(
+        base_url=settings.compat_base_url, api_key=key, max_retries=retries(settings)
+    )
 
 
 def local_text_provider(settings: Settings) -> OpenAICompatibleProvider | None:
@@ -268,6 +272,20 @@ class OpenAICompatibleSession(LLMSession):
         )
         self._messages.append(_assistant_replay(completion.choices[0].message))
         return to_model_turn(completion)
+
+    def adopt(self, turn: ModelTurn) -> None:
+        words = turn.text if turn.text or turn.tool_calls else NO_WORDS
+        said: ChatCompletionAssistantMessageParam = {"role": "assistant", "content": words}
+        if turn.tool_calls:
+            said["tool_calls"] = [
+                {
+                    "id": call.id,
+                    "type": "function",
+                    "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
+                }
+                for call in turn.tool_calls
+            ]
+        self._messages.append(said)
 
     def transcript(self) -> list[dict[str, Any]]:
         # Without the instructions, which each device has.

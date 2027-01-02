@@ -12,7 +12,11 @@ private struct Catalog: Decodable {
     let shared: Bool
     /// Whether the ChatGPT plan is signed in to, for the Model page.
     let chatgpt_signed_in: Bool
+    /// Why that may stop working here, while it is the other devices that renew it.
+    let chatgpt_borrowed: String
     let quiet_hours: QuietPreview
+    /// The model providers in use: the one that answers and the backups'.
+    let providers: [String]
     let settings: [Setting]
 }
 
@@ -40,7 +44,7 @@ private struct Setting: Identifiable, Decodable {
     let section: String?
     /// Optional visibility conditions: visible when any listed setting matches.
     let when: [String: [String]]?
-    /// The model provider this setting is for; shown only while it is chosen.
+    /// The model provider this setting is for; shown only while that one is in use.
     let provider: String?
     /// Optional status line under the help text (e.g. download state/size).
     let note: String?
@@ -61,8 +65,10 @@ private struct Setting: Identifiable, Decodable {
 
     var id: String { name }
     var initial: String { kind == "secret" ? "" : value.text }
-    var typed: Bool { !["bool", "choice", "multiselect"].contains(kind) }
+    var typed: Bool { !["bool", "choice", "multiselect", "list"].contains(kind) }
     var resettable: Bool { in_env_file && `default` != nil }
+    /// The values of one that holds several.
+    var items: [String] { value.text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }
 
     /// One line under the help: "5 to 300 · Default 20 · Restarts voice".
     var hint: String {
@@ -79,8 +85,8 @@ private struct Setting: Identifiable, Decodable {
         labels?[choice] ?? choice
     }
 
-    func visible(in catalog: Catalog, provider chosen: String?) -> Bool {
-        if let provider, provider != chosen { return false }
+    func visible(in catalog: Catalog) -> Bool {
+        if let provider, !catalog.providers.contains(provider) { return false }
         guard let when, !when.isEmpty else { return true }
         return when.contains { key, allowed in
             guard let actual = catalog.settings.first(where: { $0.name == key })?.value.text else {
@@ -229,7 +235,8 @@ private final class Preferences: ObservableObject {
         }
         let offered = (asked[entry.name] ?? []) + entry.suggestions
         guard !offered.isEmpty else { return [] }
-        return (offered + [entry.value.text]).reduce(into: [String]()) { kept, value in
+        let current = entry.kind == "list" ? [] : [entry.value.text]
+        return (offered + current).reduce(into: [String]()) { kept, value in
             if !value.isEmpty && !kept.contains(value) { kept.append(value) }
         }
     }
@@ -406,6 +413,8 @@ private struct SettingRow: View {
                 }
             }
             .frame(width: 220, alignment: .leading)
+        case "list":
+            OrderedList(entry: entry, offered: offered) { items in choose(items.joined(separator: ", ")) }
         case "choice":
             Picker(entry.title, selection: Binding(get: { draft }, set: choose)) {
                 ForEach(entry.choices, id: \.self) { choice in
@@ -454,6 +463,9 @@ private struct SettingRow: View {
         }
     }
 
+    /// What it goes back to; a secret, and what is empty unless set, goes back to nothing.
+    private var usual: String { entry.kind == "secret" ? "" : entry.default?.text ?? "" }
+
     /// An edit waiting for Return, or else a way back to the default.
     @ViewBuilder
     private var trailing: some View {
@@ -462,7 +474,7 @@ private struct SettingRow: View {
         } else if entry.resettable && !entry.from_environment {
             IconButton(
                 symbol: "arrow.uturn.backward",
-                help: entry.only_here ? "Same as on your other devices" : entry.kind == "secret" ? "Clear the saved value" : "Restore \(entry.default?.text ?? "")"
+                help: entry.only_here ? "Same as on your other devices" : usual.isEmpty ? "Clear the saved value" : "Restore \(usual)"
             ) { Task { await preferences.save(entry, nil) } }
         }
     }
@@ -486,6 +498,43 @@ private struct SettingRow: View {
     /// A field keeps what was typed when the CLI refuses it, to be corrected.
     private func commit() {
         if edited { Task { await preferences.save(entry, draft) } }
+    }
+}
+
+/// Several values whose order counts, such as the backup models: the first is tried first.
+private struct OrderedList: View {
+    let entry: Setting
+    let offered: [String]
+    let change: ([String]) -> Void
+
+    var body: some View {
+        let items = entry.items
+        let others = offered.filter { !items.contains($0) }
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(items.enumerated()), id: \.element) { place, item in
+                HStack(spacing: 6) {
+                    Text(entry.label(for: item)).font(Typeface.body).lineLimit(2).help(item)
+                    Spacer(minLength: 0)
+                    if place > 0 {
+                        IconButton(symbol: "chevron.up", help: "Move up") {
+                            var moved = items
+                            moved.swapAt(place, place - 1)
+                            change(moved)
+                        }
+                    }
+                    IconButton(symbol: "xmark", help: "Remove") { change(items.filter { $0 != item }) }
+                }
+            }
+            if !others.isEmpty {
+                Menu("Add") {
+                    ForEach(others, id: \.self) { item in
+                        Button(entry.label(for: item)) { change(items + [item]) }
+                    }
+                }
+                .fixedSize()
+            }
+        }
+        .frame(width: 240, alignment: .leading)
     }
 }
 
@@ -1064,8 +1113,7 @@ private struct SettingsView: View {
     /// Every setting, and every page, that has all the words searched for.
     private func results(_ catalog: Catalog) -> some View {
         let words = words
-        let chosen = catalog.settings.first { $0.name == "llm_provider" }?.value.text
-        let found = catalog.settings.filter { $0.visible(in: catalog, provider: chosen) && $0.matches(words) }
+        let found = catalog.settings.filter { $0.visible(in: catalog) && $0.matches(words) }
         let local = LocalSetting.allCases.filter { $0.matches(words) }
         let sections = Section.all(in: catalog).filter { section in
             found.contains { $0.group == section.title } || (section.title == "General" && !local.isEmpty)
@@ -1134,13 +1182,12 @@ private struct SettingsView: View {
     /// What a page can do besides its settings.
     @ViewBuilder
     private func extras(_ catalog: Catalog) -> some View {
-        let provider = catalog.settings.first { $0.name == "llm_provider" }?.value.text
-        if group == "Model", provider == "chatgpt" {
+        if group == "Model", catalog.providers.contains("chatgpt") {
             Card {
                 SignInRow(
                     account: "ChatGPT", signedIn: catalog.chatgpt_signed_in, waiting: preferences.signingIn != nil,
                     signIn: preferences.signInWithChatGPT, cancel: preferences.cancelSignIn,
-                    signOut: preferences.signOutOfChatGPT
+                    signOut: preferences.signOutOfChatGPT, borrowed: catalog.chatgpt_borrowed
                 )
                 .padding(14)
             }
@@ -1155,9 +1202,8 @@ private struct SettingsView: View {
     }
 
     private func settings(_ catalog: Catalog) -> some View {
-        // Provider- and engine-specific settings show only while selected.
-        let chosen = catalog.settings.first { $0.name == "llm_provider" }?.value.text
-        let entries = catalog.settings.filter { $0.group == group && $0.visible(in: catalog, provider: chosen) }
+        // Provider- and engine-specific settings show only while in use.
+        let entries = catalog.settings.filter { $0.group == group && $0.visible(in: catalog) }
         let hasSections = entries.contains { $0.section != nil }
         return Group {
             if hasSections {

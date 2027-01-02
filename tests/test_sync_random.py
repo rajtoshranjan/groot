@@ -14,7 +14,7 @@ from groot.errors import ToolError
 from groot.servers.tasks.store import NoteKind, Status
 from groot.servers.toolbox.store import Timer
 from groot.servers.whiteboard.store import Face
-from tests.test_synced import NOW, Home, add_file, plan
+from tests.test_synced import NOW, Home, add_file, how_to, plan
 
 WORDS = ("House", "house", "Trip", "Roof", "Garden", "Wedding")
 KINDS = {"section": "space", "document": "space", "item": "document"}
@@ -69,6 +69,7 @@ def elsewhere(home: Home, chance: random.Random) -> None:
         lambda: home.tasks.add(word, Status.ACTIVE, later),
         lambda: home.toolbox.add(plan(word.casefold()), later),
         lambda: home.board.add(Face(word, "a"), later, kept=False),
+        lambda: home.skills.add(how_to(word), later, draft=chance.random() < 0.3),
     ]
     if todos:
         todo = chance.choice(todos).id
@@ -103,6 +104,20 @@ def elsewhere(home: Home, chance: random.Random) -> None:
             lambda: home.tasks.set_plan(task, [word, "after that"], later),
             lambda: home.tasks.remove(task),
         ]
+    if skills := [*home.skills.kept(), *home.skills.drafts()]:
+        skill = chance.choice(skills)
+        other = how_to(chance.choice(WORDS), word)
+        ways += [
+            lambda: home.skills.change(skill, other, later, learned=False),
+            lambda: home.skills.mark_deleted(skill.id, later),
+            lambda: home.skills.turn(skill.id, on=chance.random() < 0.5),
+            lambda: home.skills.used(skill.id, later),
+            lambda: home.skills.keep(skill, later),
+            lambda: home.skills.remove(skill.id),
+        ]
+    if gone := home.skills.deleted():
+        back = chance.choice(gone).id
+        ways += [lambda: home.skills.mark_deleted(back, None)]
     if tools:
         tool = chance.choice(tools)
         ways += [
@@ -187,6 +202,8 @@ def broken(home: Home) -> list[str]:
     db.execute("INSERT INTO search(search, rank) VALUES('integrity-check', 1)")
     tools = home.toolbox.tools()
     wrong += [f"tool {t.plan.name}" for t in tools if home.toolbox.named(t.plan.name) != t]
+    titles = [one.skill.title.casefold() for one in home.skills.kept()]
+    wrong += [f"two skills {title}" for title in titles if titles.count(title) > 1]
     return wrong
 
 

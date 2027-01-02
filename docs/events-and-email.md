@@ -45,6 +45,9 @@ Proposed action 7c1e…: rules__update_event (reversible_write)
 - **Email** is plain text from the **assistant account's** address, to plain
   addresses only, at most 20 recipients. Nothing is attached and no signature
   is added.
+- **An answer** stays in the conversation of the message it answers. It goes only to who
+  the proposal names, never to everybody by itself. If that message's subject isn't the
+  one you were shown, nothing is sent.
 
 | Tool | Level | Can be undone |
 | --- | --- | --- |

@@ -13,12 +13,31 @@ class LLMError(GrootError):
     """The model provider failed. Adapters translate vendor errors into this."""
 
 
+class ModelUnavailable(LLMError):
+    """The model can't answer for now, whatever it is asked: another one could.
+
+    `passing`: it may be over in a moment. `again`: worth asking the same once more at once.
+    `wait`: for how many seconds not to ask, when the service says so."""
+
+    def __init__(
+        self, message: str, *, passing: bool = False, again: bool = False, wait: float | None = None
+    ) -> None:
+        super().__init__(message)
+        self.passing = passing
+        self.again = again
+        self.wait = wait
+
+
 class ToolError(GrootError):
     """A capability server could not be reached or returned an unusable result."""
 
 
 class AuthError(GrootError):
     """A credential is missing, expired or rejected."""
+
+
+class SignInElsewhere(AuthError):
+    """Another of the user's devices renews this sign-in, and can't for now."""
 
 
 class NotifyError(GrootError):

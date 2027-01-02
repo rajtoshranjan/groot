@@ -2,7 +2,7 @@
 
 import json
 import stat
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,13 +14,16 @@ from groot.agent.background import Front
 from groot.agent.loop import AgentLoop, AgentRun, Conversation, Outcome
 from groot.agent.plan import REMIND_EVERY, STUCK_AFTER
 from groot.agent.routing import Scope
+from groot.agent.skills import Skills
 from groot.config import Settings
 from groot.core.events import EventResult, UserMessage
 from groot.core.handler import EventHandler
 from groot.core.tasks import TaskBoard
 from groot.domain.screen import ScreenCapture
+from groot.domain.skills import Skill
 from groot.llm.base import ModelTurn
 from groot.servers.computer.server import build_server as build_computer_server
+from groot.servers.skills.store import SkillStore
 from groot.servers.tasks.server import build_server as build_tasks_server
 from groot.servers.tasks.store import Status, TaskStore
 from groot.storage.actions import ActionStore
@@ -28,7 +31,15 @@ from groot.storage.database import connect
 from groot.storage.request_log import RequestLog
 from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
-from tests.conftest import IST, FakeHelper, ScriptedProvider, shipped_spec, text_turn, tool_turn
+from tests.conftest import (
+    IST,
+    FakeHelper,
+    ScriptedProvider,
+    shipped_spec,
+    skills_server,
+    text_turn,
+    tool_turn,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -70,7 +81,11 @@ class Rig:
 
 @asynccontextmanager
 async def rig(
-    settings: Settings, *, planned_rounds: int = 60, start_over_tokens: int = 100_000
+    settings: Settings,
+    *,
+    planned_rounds: int = 60,
+    start_over_tokens: int = 100_000,
+    skills: Sequence[Skill] = (),
 ) -> AsyncIterator[Rig]:
     store = TaskStore(None)
     provider = ScriptedProvider(settings, [])
@@ -78,7 +93,15 @@ async def rig(
         (shipped_spec("computer"), build_computer_server(FakeHelper())),
         (shipped_spec("tasks"), build_tasks_server(store, tz=IST, retention=timedelta(days=7))),
     ]
+    kept = SkillStore(None)
+    for skill in skills:
+        kept.add(skill, NOW)
+    if skills:
+        servers.append((shipped_spec("skills"), skills_server(kept)))
     async with ToolHub(servers) as hub:
+        known = Skills(hub) if skills else None
+        if known is not None:
+            await known.refresh()
         conn = connect(None)
         loop = AgentLoop(
             provider,
@@ -88,6 +111,7 @@ async def rig(
             max_rounds=4,
             planned_rounds=planned_rounds,
             start_over_tokens=start_over_tokens,
+            skills=known,
         )
         task = store.add("check my cloud project", Status.ACTIVE, NOW)
         handler = EventHandler(settings, loop, RequestLog(conn), {}, TaskBoard(hub))
@@ -208,6 +232,33 @@ async def test_starting_over_keeps_the_captured_screen_the_field_and_what_came_b
         assert text.startswith(first)
     assert "Dear Ariel" in first and "you may fill it" in first and "the piano arrived" in first
     assert all(image is not None for image in r.provider.user_images)
+
+
+async def test_starting_over_keeps_the_skills_the_task_goes_by(settings: Settings) -> None:
+    # Arrange
+    named = Skill(title="Check my cloud project", when="Mondays", how="1. Buckets first")
+    read = Skill(title="Count machines", when="When counting", how="1. Leave out the stopped")
+    other = Skill(title="Book a train", when="When travelling", how="1. Window seat")
+    async with rig(settings, start_over_tokens=30, skills=[named, read, other]) as r:
+        # The question before this one came with the skill, so this one comes without.
+        await r.run(text_turn("All fine."))
+
+        # Act
+        await r.run(
+            tool_turn(("skills__read_skill", {"skill": "Count machines"})),
+            r.plan("Buckets", "Machines"),
+            r.finish(1, "2 buckets"),
+            r.finish(2, "none"),
+            text_turn("Done."),
+        )
+
+    # Assert
+    first, second, *restarted = r.provider.user_texts
+    assert "Buckets first" in first and "Buckets first" not in second
+    assert restarted
+    for text in restarted:
+        assert text.count("1. Buckets first") == text.count("1. Leave out the stopped") == 1
+        assert "Window seat" not in text
 
 
 @pytest.mark.parametrize(("scope", "told"), [(Scope.ALL, True), (Scope.PERSONAL, False)])

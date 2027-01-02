@@ -23,7 +23,7 @@ from groot.domain.calendar import (
     CalendarWriter,
     HoldCalendar,
 )
-from groot.domain.mail import MailMessage, MailSender, MailSource
+from groot.domain.mail import Attachment, MailMessage, MailSender, MailSource, WholeMail
 from groot.errors import ConfigError, ToolError
 from groot.integrations.google.calendar import (
     GoogleCalendarSource,
@@ -31,7 +31,7 @@ from groot.integrations.google.calendar import (
     GoogleHoldCalendar,
     parse_event,
 )
-from groot.integrations.google.gmail import GmailSender, GmailSource, parse_message
+from groot.integrations.google.gmail import GmailFiles, GmailSender, GmailSource, parse_whole
 from groot.integrations.google.mcp import GoogleMCP
 from groot.integrations.google.oauth import GoogleTokenStore, OAuthClient
 from groot.tools.registry import ServerSpec, load_registry
@@ -71,17 +71,26 @@ class FixtureMailSource:
     def __init__(self, path: Path, tz: ZoneInfo) -> None:
         raw = json.loads(path.read_text())
         self._anchor = date.fromisoformat(raw["anchor_date"])
-        self._messages = [parse_message(item, tz) for item in raw["messages"]]
+        self._messages = [parse_whole(item, tz) for item in raw["messages"]]
+        # What is in the attachments, which Google's shape doesn't hold.
+        self._files: dict[tuple[str, str], bytes] = {
+            (item["id"], file["partId"]): file["content"].encode()
+            for item in raw["messages"]
+            for file in item.get("attachments", [])
+        }
         self._tz = tz
 
-    def _current(self) -> list[MailMessage]:
+    def _current(self) -> list[WholeMail]:
         shift = _shift_days(self._anchor, self._tz)
         return [m.model_copy(update={"received_at": m.received_at + shift}) for m in self._messages]
 
-    async def search(self, since: datetime, limit: int) -> list[MailMessage]:
+    async def search(self, since: datetime, limit: int, query: str = "") -> list[MailMessage]:
         # No upper bound: the fixture is a whole demo day, visible from midnight.
-        found = [m for m in self._current() if since <= m.received_at]
-        return sorted(found, key=lambda m: m.received_at, reverse=True)[:limit]
+        newest: dict[str, MailMessage] = {}
+        for message in sorted(self._current(), key=lambda m: m.received_at):
+            if since <= message.received_at and _found(message, query.lower().split()):
+                newest[message.thread_id] = message
+        return sorted(newest.values(), key=lambda m: m.received_at, reverse=True)[:limit]
 
     async def get(self, message_ids: list[str]) -> list[MailMessage]:
         by_id = {m.id: m for m in self._current()}
@@ -89,6 +98,33 @@ class FixtureMailSource:
         if missing:
             raise ToolError(f"unknown message ids: {', '.join(missing)}")
         return [by_id[mid] for mid in message_ids]
+
+    async def read(self, message_id: str) -> WholeMail:
+        for message in self._current():
+            if message.id == message_id:
+                return message
+        raise ToolError(f"there is no message {message_id!r}")
+
+    async def conversation(self, message: WholeMail) -> list[WholeMail]:
+        same = [m for m in self._current() if m.thread_id == message.thread_id]
+        return sorted(same, key=lambda m: m.received_at)
+
+    async def attachment(self, message: WholeMail, attachment: Attachment, limit: int) -> bytes:
+        return self._files[message.id, attachment.part][:limit]
+
+
+def _found(message: WholeMail, terms: list[str]) -> bool:
+    """Whether Gmail would find it, for the few words of its search the demo knows."""
+    everything = f"{message.sender_label()} {message.subject} {message.body}".lower()
+    where = {"from": message.sender_label().lower(), "subject": message.subject.lower()}
+    for term in terms:
+        field, _, wanted = term.partition(":")
+        if term == "has:attachment":
+            if not message.attachments:
+                return False
+        elif wanted not in where[field] if field in where else term not in everything:
+            return False
+    return True
 
 
 @dataclass
@@ -173,7 +209,7 @@ def build_sources(settings: Settings) -> Sources:
     calendars = settings.google_calendar_ids
     return Sources(
         calendar=GoogleCalendarSource(calendar_mcp, calendars, tz),
-        mail=GmailSource(gmail_mcp, tz) if gmail_mcp else None,
+        mail=GmailSource(gmail_mcp, GmailFiles(tokens), tz) if gmail_mcp else None,
         holds=(
             GoogleHoldCalendar(calendar_mcp, settings.holds_calendar_id, tz)
             if settings.holds_enabled

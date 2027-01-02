@@ -55,7 +55,7 @@ enum PanelMode {
 struct Answer {
     let question: String
     let text: String
-    /// How a fill went, unless it simply worked.
+    /// What to know beside it: how a fill went, or that another model answered.
     let note: String?
     /// Writes the answer proposed, waiting for the user.
     let waiting: [Proposal]

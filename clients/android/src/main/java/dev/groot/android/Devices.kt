@@ -76,6 +76,8 @@ class DeviceListing(sent: JSONObject) {
     val wasRemoved = sent.optBoolean("was_removed")
     /** Whether one of them needs no battery. */
     val isAlwaysOn = sent.optBoolean("always_on")
+    /** What the model's sign-in here needs the others for, as a sentence. */
+    val borrowed = sent.text("borrowed")
     /** While this phone is alone: whether Groot knows anything on it yet. */
     val hasData = sent.optBoolean("has_data")
     val work = sent.objects("work").map(::WaitingWork)
@@ -305,6 +307,7 @@ private fun DeviceList(listing: DeviceListing, model: DevicesModel, remove: (Dev
                 "and briefings. Move them into the order you want." +
                 if (listing.isAlwaysOn) "" else " None of them is always on, so reminders wait while all of them sleep.",
             Modifier.padding(horizontal = 4.dp))
+        if (listing.borrowed.isNotEmpty()) Detail(listing.borrowed, Modifier.padding(horizontal = 4.dp), Palette.current.problem)
     }
 
 @Composable

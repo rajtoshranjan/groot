@@ -162,6 +162,11 @@ async def test_real_stdio_subprocess(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 
     # Assert
     # Internal tools are reachable by Groot's jobs but never offered to the model.
-    assert names == ["rules__find_events", "rules__mail_digest", "rules__schedule"]
+    assert names == [
+        "rules__find_events",
+        "rules__mail_digest",
+        "rules__read_mail",
+        "rules__schedule",
+    ]
     assert hidden is None
     assert internal is not None

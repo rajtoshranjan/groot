@@ -66,6 +66,11 @@ class Telling(Notifier):
     def enabled(self) -> bool:
         return self._here.enabled or self._once.enabled or any(self._showing())
 
+    @property
+    def enabled_later(self) -> bool:
+        """Whether one of the user's devices that is away could show something."""
+        return any(device.shows for device in self._devices.others())
+
     # What jobs send
 
     async def _deliver(self, title: str, body: str) -> None:

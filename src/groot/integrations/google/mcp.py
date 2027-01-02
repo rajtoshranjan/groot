@@ -9,12 +9,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx2
 from mcp import Client
 from mcp.types import CallToolResult, TextContent
 
 from groot.errors import ToolError
 from groot.integrations.google.oauth import GoogleTokenStore
-from groot.tools.connect import ClientTarget, open_client
+from groot.tools.connect import ClientTarget, open_client, root_cause
 
 
 class GoogleMCP:
@@ -27,15 +28,20 @@ class GoogleMCP:
 
     @asynccontextmanager
     async def session(self) -> AsyncIterator["GoogleSession"]:
-        headers = {"Authorization": f"Bearer {await self._tokens.access_token()}"}
         refused: ToolError | None = None
-        async with open_client(self._target, headers=headers) as client:
-            try:
-                yield GoogleSession(client, self._service)
-            except ToolError as exc:
-                # Raised in here, it would come out of the HTTP client's task groups
-                # wrapped in theirs, and what Google said would be lost.
-                refused = exc
+        try:
+            headers = {"Authorization": f"Bearer {await self._tokens.access_token()}"}
+            async with open_client(self._target, headers=headers) as client:
+                try:
+                    yield GoogleSession(client, self._service)
+                except ToolError as exc:
+                    # Raised in here, it would come out of the HTTP client's task groups
+                    # wrapped in theirs, and what Google said would be lost.
+                    refused = exc
+        except Exception as exc:
+            if isinstance(root_cause(exc), httpx2.HTTPError):
+                raise ToolError(f"{self._service} can't be reached right now") from exc
+            raise
         if refused is not None:
             raise refused
 

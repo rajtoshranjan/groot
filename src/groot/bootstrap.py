@@ -3,18 +3,19 @@
 import asyncio
 import logging
 import sqlite3
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
 from contextlib import AsyncExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import ClassVar
+from typing import Any, ClassVar
 
 from groot.agent.code import CodeMode, kept_for_code
 from groot.agent.loop import AgentLoop
 from groot.agent.made import SAVE_TOOL, MadeTools
 from groot.agent.plan import START_OVER_TOKENS
+from groot.agent.skills import ALL_SKILLS, Skills
 from groot.config import REPO_ROOT, Settings, is_service
 from groot.core import shared_files
 from groot.core.actions import ActionExecutor
@@ -34,15 +35,18 @@ from groot.core.jobs.made_tools import MadeToolsJob
 from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.jobs.reminders import ReminderJob
+from groot.core.jobs.skills import SkillsJob
 from groot.core.lost import Lost, SignInHeld, end_sign_ins
 from groot.core.master import Master
 from groot.core.memories import Memories
 from groot.core.nearest import Nearest
+from groot.core.pages import after_opening
 from groot.core.presence import Presence
 from groot.core.privacy import Privacy
 from groot.core.reminders import ReminderList
 from groot.core.restarts import Restarts
-from groot.core.signins import SignIns
+from groot.core.signins import SignIns, borrows_chatgpt
+from groot.core.skills import SkillBook, after_learning
 from groot.core.sync import Sync
 from groot.core.talks import Talks
 from groot.core.tasks import TaskBoard
@@ -57,12 +61,14 @@ from groot.errors import ChatError, ConfigError
 from groot.integrations.google import oauth as google_oauth
 from groot.integrations.google.files import GoogleFiles
 from groot.llm import chatgpt_auth
-from groot.llm.base import BaseLLMProvider, StructuredModel
+from groot.llm.base import StructuredModel
+from groot.llm.chatgpt import ChatGPTProvider
 from groot.llm.openai_compatible import local_text_provider
-from groot.llm.registry import build_provider, build_writer
+from groot.llm.registry import build_answering, build_writer
 from groot.machine import on_android
 from groot.notify.registry import build_notifiers
 from groot.servers.reminders.store import ReminderStore
+from groot.servers.skills.store import SkillStore
 from groot.servers.tasks.store import TaskStore
 from groot.servers.todos.store import TodoStore
 from groot.servers.toolbox.store import ToolboxStore
@@ -102,6 +108,7 @@ class Services:
     history: History
     memories: Memories
     toolbox: Toolbox
+    skills: SkillBook
     privacy: Privacy
     workspaces: Workspaces
     finished: Finished
@@ -110,6 +117,8 @@ class Services:
     board: Board
     group: Group
     work: Work
+    # Waits until servers that were skipped for their sign-in can be used, and starts again.
+    bring_back: Callable[[], Coroutine[Any, Any, None]]
 
 
 @asynccontextmanager
@@ -122,6 +131,7 @@ async def open_hub(
 ) -> AsyncIterator[ToolHub]:
     """`known`: the tools of servers that don't work here, if other devices run them."""
     registry = load_registry(settings.servers_file, settings.added_servers_path)
+    oauth.forget_others(settings.mcp_auth_dir, {spec.name for spec in registry.added})
     catalog = None
     if local is not None:
         from groot.servers.in_process import bundled_tools
@@ -194,6 +204,15 @@ async def made_tools(
     return made
 
 
+async def known_skills(settings: Settings, hub: ToolHub) -> Skills | None:
+    """How things are done for the user, unless they turned that server off."""
+    if hub.lookup(ALL_SKILLS) is None:
+        return None
+    skills = Skills(hub, learns=settings.learn_skills and settings.scheduler_enabled)
+    await skills.refresh()
+    return skills
+
+
 @contextmanager
 def open_trace(settings: Settings) -> Iterator[Trace]:
     """The conversation trace, with retries and warnings logged during a
@@ -263,9 +282,9 @@ async def open_services(
                     settings.chatgpt_auth_path, renewals=group.sign_ins
                 )
                 group.sign_ins.renews(chatgpt_auth.SIGN_IN, chatgpt.access_token)
-                provider = build_provider(settings)
+                provider = build_answering(settings)
                 provider.share_sign_in(group.sign_ins)
-                log.info("model: %s %s", provider.name, provider.model)
+                log.info("model: %s %s", provider.main.name, provider.main.model)
                 action_store = ActionStore(conn, device=group.devices.here)
                 proactive = ProactiveLog(conn)
                 writes = WriteLog(conn)
@@ -328,11 +347,11 @@ async def open_services(
 
                 def writer() -> StructuredModel:
                     writes = build_writer(settings, provider)
-                    if isinstance(writes, BaseLLMProvider):
-                        writes.share_sign_in(group.sign_ins)
+                    writes.share_sign_in(group.sign_ins)
                     return writes
 
                 made = await made_tools(settings, hub, sandbox, writer)
+                skills = await known_skills(settings, hub)
                 agent = AgentLoop(
                     provider,
                     hub,
@@ -346,7 +365,14 @@ async def open_services(
                     learns=settings.learns and settings.scheduler_enabled,
                     code=code_mode(settings, hub, sandbox),
                     made=made,
+                    skills=skills,
                 )
+                working_out = None
+                if skills is not None and settings.learn_skills:
+                    working_out = SkillsJob(
+                        hub=hub, provider=provider, writes=writes, changed=agent.skills_changed
+                    )
+                    jobs["skills"] = working_out
                 work = Work(
                     group.devices,
                     hub,
@@ -380,6 +406,7 @@ async def open_services(
                     journal,
                     local=local,
                     finished=finished,
+                    skills=working_out,
                 )
                 await handler.tell_cut_off()
                 stack.push_async_callback(handler.close)
@@ -403,7 +430,10 @@ async def open_services(
                         action_store,
                         ttl=timedelta(minutes=settings.action_ttl_minutes),
                         trace=trace,
-                        then=after_confirming(agent) | work.after_confirming(),
+                        then=after_confirming(agent)
+                        | after_learning(agent)
+                        | after_opening(hub, handler)
+                        | work.after_confirming(),
                         devices=group.devices,
                     ),
                     todos=TodoList(hub),
@@ -418,6 +448,7 @@ async def open_services(
                         why_not=_why_none_run(settings, sandbox),
                         name_of=group.devices.name_of,
                     ),
+                    skills=SkillBook(hub, agent.skills_changed),
                     privacy=Privacy(
                         settings,
                         hub,
@@ -435,9 +466,19 @@ async def open_services(
                     board=board,
                     group=group,
                     work=work,
+                    bring_back=partial(bring_back, hub, group),
                 )
     finally:
         conn.close()
+
+
+async def bring_back(hub: ToolHub, group: Group) -> None:
+    """A device that starts may not renew a sign-in yet, or has to ask one that is away: the
+    servers that need it were skipped. Groot starts again once one of them can be used."""
+    skipped = [oauth.renewed_as(server.name) for server in hub.signs_in_later]
+    if skipped:
+        await group.sign_ins.get_back(skipped)
+        group.restarts.soon()
 
 
 class Synced:
@@ -479,9 +520,12 @@ class Synced:
             case shared_files.VOICEPRINT:
                 # The voice follows its file by itself (voice/speaker/engine.py).
                 pass
-            case "toolbox":
+            case "toolbox" | "skills":
                 self._board.synced(kind)
-                task = asyncio.create_task(self._agent.made_changed())
+                changed = (
+                    self._agent.made_changed if kind == "toolbox" else self._agent.skills_changed
+                )
+                task = asyncio.create_task(changed())
                 self._doing.add(task)
                 task.add_done_callback(self._doing.discard)
             case _:
@@ -533,7 +577,25 @@ def build_group(settings: Settings, conn: sqlite3.Connection, env: Path) -> Grou
         clock=now_utc,
     )
     sign_ins = SignIns(devices, master, share=sync.take_in, fetch=sync.fetch)
-    return Group(devices, sync, master, sign_ins, restarts, partial(end_shared_sign_ins, settings))
+    return Group(
+        devices,
+        sync,
+        master,
+        sign_ins,
+        restarts,
+        end_sign_ins=partial(end_shared_sign_ins, settings),
+        borrowed=partial(borrowed_model, settings),
+    )
+
+
+def borrowed_model(settings: Settings) -> str:
+    """That the model answers here only for as long as the user's other devices are on."""
+    if settings.llm_provider != ChatGPTProvider.name or not borrows_chatgpt(settings):
+        return ""
+    return (
+        "Groot answers here with your other devices' ChatGPT sign-in, and can't about an hour "
+        f"after they go off. Sign in on this device {chatgpt_auth.LOGIN_AT} to need none of them."
+    )
 
 
 async def end_shared_sign_ins(settings: Settings) -> Lost:
@@ -567,6 +629,7 @@ def make_databases(settings: Settings) -> None:
         Notebook(settings.workspace_path, settings.tz, settings.workspace_files),
         BoardStore(settings.board_path),
         ToolboxStore(settings.toolbox_path, device=this_device(settings.data_dir)),
+        SkillStore(settings.skills_path),
         Journal(settings.journal_path),
         TraceLog(settings.trace_db_path),
     ):

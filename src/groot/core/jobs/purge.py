@@ -1,5 +1,5 @@
 """Deletes mail-derived rows and the write log after the retention period (30 days
-by default), made tools you deleted as long ago, the board's old cards, what changes on
+by default), made tools and skills you deleted as long ago, the board's old cards, what changes on
 your other devices replaced, and the journal and the conversation trace after their own.
 Every device does it for itself."""
 
@@ -15,7 +15,7 @@ from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 
 # What servers of Groot's own drop by themselves when asked.
-PURGES = ("toolbox__purge_deleted", "whiteboard__purge_cards")
+PURGES = ("toolbox__purge_deleted", "skills__purge_old", "whiteboard__purge_cards")
 
 
 class PurgeJob:

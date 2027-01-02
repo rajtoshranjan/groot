@@ -59,6 +59,10 @@ ASK_EVERY = 10.0
 HELLO_SECONDS = 8.0
 # A device that answered this recently is there: one hello may get lost.
 LIVE_FOR = timedelta(seconds=25)
+# Everybody was asked this recently: who didn't answer isn't there.
+JUST_ASKED = timedelta(seconds=ASK_EVERY + HELLO_SECONDS)
+# Seconds between two looks at whether a device that takes long to answer is still there.
+STILL_THERE_EVERY = 3.0
 INVITATION_LASTS = timedelta(minutes=10)
 # Seconds between two looks at whether the user has said yes, and how long one may take.
 KNOCK_EVERY = 2.0
@@ -156,6 +160,8 @@ class DevicesView(BaseModel):
     was_removed: bool = False
     # Whether one of them needs no battery. If none does, reminders wait while all sleep.
     always_on: bool = True
+    # What Groot here needs the others for to answer at all, as a sentence (core/group.py).
+    borrowed: str = ""
     # Agent runs that wait for a device that can do them.
     work: list[WaitingRun] = []
     # While this device is alone: whether there is anything of the user's on it.
@@ -214,6 +220,7 @@ class Devices:
         self._opening = asyncio.Lock()
         self._invitation: _Open | None = None
         self._seen: dict[str, datetime] = {}
+        self._asked_at: datetime | None = None
         self._started = False
         self._joining = False
         self._asking: asyncio.Task[None] | None = None
@@ -275,7 +282,7 @@ class Devices:
                 name=device.name,
                 system=device.system,
                 this=False,
-                live=self._is_live(device.id, now),
+                live=self.is_live(device.id, now),
                 seen_at=self._seen.get(device.id, device.seen_at),
                 battery=device.battery,
                 leads=device.leads,
@@ -434,7 +441,20 @@ class Devices:
     def live(self) -> list[Device]:
         """The others that are there right now."""
         now = self._clock()
-        return [device for device in self._store.listed() if self._is_live(device.id, now)]
+        return [device for device in self._store.listed() if self.is_live(device.id, now)]
+
+    async def is_there(self, device: str) -> bool:
+        """Whether it can be asked something now. It is looked for first, unless everybody was
+        asked a moment ago: nobody is to wait long for a device that is off."""
+        now = self._clock()
+        if self.is_live(device, now):
+            return True
+        if self._asked_at is None or not timedelta() <= now - self._asked_at < JUST_ASKED:
+            try:
+                await self.ask_around()
+            except DeviceError as exc:
+                log.warning("the other devices can't be asked: %s", exc)
+        return self.is_live(device)
 
     def last_seen(self, device: str) -> datetime | None:
         """When it was last in touch, since this one started. None, too, when the clock has
@@ -468,7 +488,20 @@ class Devices:
         if known is None:
             raise DeviceError("no device by that id")
         line = await self._line_up()
-        return await line.ask(known.id, known.contact, message, wait=wait)
+        since = self._clock()
+        asking = asyncio.ensure_future(line.ask(known.id, known.contact, message, wait=wait))
+        try:
+            while not (await asyncio.wait({asking}, timeout=STILL_THERE_EVERY))[0]:
+                if self._is_gone(device, since):
+                    raise DeviceUnreachable("it went away")
+            return asking.result()
+        finally:
+            asking.cancel()
+
+    def _is_gone(self, device: str, since: datetime) -> bool:
+        """Whether nothing was heard of it for too long, and since it was asked something."""
+        heard = max(since, self._seen.get(device, since))
+        return self._clock() - heard >= LIVE_FOR
 
     # What other devices ask
 
@@ -545,6 +578,7 @@ class Devices:
         line = await self._line_up()
         hello = await self._hello()
         heard = await asyncio.gather(*(self._say_hello(line, device, hello) for device in others))
+        self._asked_at = self._clock()
         await self._if_alone()
         if not all(heard):
             if self._parting is None or self._parting.done():
@@ -569,9 +603,12 @@ class Devices:
 
     async def _say_hello(self, line: Line, device: Device, hello: Message) -> bool:
         """False when `device` says that this one was removed."""
+        since = self._clock()
         try:
             reply = await line.ask(device.id, device.contact, hello, wait=HELLO_SECONDS)
-            if self._store.find(device.id) is not None:
+            # One that took longer came before this device slept, and says nothing of now.
+            in_time = timedelta() <= self._clock() - since < LIVE_FOR
+            if in_time and self._store.find(device.id) is not None:
                 self._heard(device.id, _read_hello(reply))
         except DeviceRemoved:
             return False
@@ -685,9 +722,10 @@ class Devices:
     def _saw(self, device: str) -> None:
         self._seen[device] = self._clock()
 
-    def _is_live(self, device: str, now: datetime) -> bool:
+    def is_live(self, device: str, now: datetime | None = None) -> bool:
+        """Whether it was in touch just now."""
         seen = self._seen.get(device)
-        return seen is not None and timedelta() <= now - seen < LIVE_FOR
+        return seen is not None and timedelta() <= (now or self._clock()) - seen < LIVE_FOR
 
     def _keep_seen(self) -> None:
         for device in self._store.listed():

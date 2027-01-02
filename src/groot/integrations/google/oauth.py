@@ -186,6 +186,8 @@ def granted_scopes(token_path: Path) -> set[str]:
 
 
 def _token_payload(response: httpx2.Response) -> dict[str, Any]:
+    if "invalid_grant" in response.text:
+        raise AuthError(f"the Google sign-in has ended; {LOGIN_HINT}")
     if response.status_code != 200:
         # Google's error body names the problem (invalid_grant means the grant
         # was revoked or expired) and never echoes secrets.

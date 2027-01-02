@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.graphics.vector.ImageVector
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -87,6 +88,7 @@ class BoardModel(private val app: GrootApp) {
     val today = TodayModel(app)
     val notebook = NotebookModel(app)
     val tools = MadeToolsModel(app)
+    val skills = SkillsModel(app)
     val activity = ActivityModel(app)
 
     /** When each card was last changed. Null until the first answer, which is no news. */
@@ -188,7 +190,10 @@ class BoardModel(private val app: GrootApp) {
         BoardSection.BOARD -> if (loaded && cards.any { it.isLive }) run("refresh") else Unit
         BoardSection.TODAY -> today.reload()
         BoardSection.NOTEBOOK -> notebook.reload()
-        BoardSection.TOOLS -> tools.reload()
+        BoardSection.TOOLS -> coroutineScope {
+            launch { tools.reload() }
+            skills.reload()
+        }
         BoardSection.ACTIVITY -> activity.reload()
     }
 

@@ -27,6 +27,7 @@ from pydantic import BaseModel, ConfigDict
 from groot.agent.loop import Conversation
 from groot.agent.routing import Scope
 from groot.config import Effort
+from groot.domain.addresses import Addresses
 from groot.domain.redact import redact_text
 from groot.domain.talk import NOTE_LIMIT, Note
 from groot.domain.text import truncate
@@ -50,6 +51,8 @@ def fresh_start(text: str) -> tuple[bool, str]:
 MAX_NOTES = 10
 # How much a conversation remembers of what it holds, to compare with another device's.
 MAX_PAST = 30
+# A yes to a web address is gone on with at once: never too old, also without follow-ups.
+AT_ONCE = timedelta(minutes=1)
 # A longer transcript stays where it is, and the others go on from the last exchanges.
 # In characters of JSON; a message between devices holds a little more (integrations/iroh).
 TRANSCRIPT_LIMIT = 3_000_000
@@ -84,6 +87,7 @@ class Carried(BaseModel):
     read_untrusted: bool
     said: tuple[str, ...]
     now_from: int
+    addresses: Addresses = Addresses()
     notes: tuple[str, ...]
     past: tuple[Note, ...]
     on: str
@@ -148,11 +152,14 @@ class Conversations:
     def is_latest(self, question: str) -> bool:
         return self._asked.question == question
 
-    def note(self, text: str, now: datetime, *, tainted: bool = False) -> None:
+    def note(
+        self, text: str, now: datetime, *, tainted: bool = False, opens: Iterable[str] = ()
+    ) -> None:
         """Something done that the model's transcript doesn't show ("open
         YouTube", done without the model): told to it with the next question.
-        `tainted`: it may hold what other people wrote."""
-        self._hear([self._new(text, now, tainted=tainted)])
+        `tainted`: it may hold what other people wrote. `opens`: web addresses the
+        user said yes to."""
+        self._hear([self._new(text, now, tainted=tainted, opens=tuple(opens))])
         self.changed()
 
     def add(self, conversation: Conversation, question: str, answer: str, now: datetime) -> None:
@@ -169,11 +176,13 @@ class Conversations:
         Outside a session, only what is as recent as a follow-up would be."""
         notes, self._notes = self._notes, []
         for note in notes:
-            if in_session or now - note.at <= self._window:
+            window = max(self._window, AT_ONCE) if note.opens else self._window
+            if in_session or now - note.at <= window:
                 conversation.notes.append(self._as_told(note))
                 conversation.past = [*conversation.past, note][-MAX_PAST:]
                 state = conversation.state
                 state.read_untrusted = state.read_untrusted or note.tainted
+                state.addresses = state.addresses.opening(note.opens)
         self._running = conversation
 
     def take(self, now: datetime, *, in_session: bool = False) -> Conversation | None:
@@ -319,13 +328,22 @@ class Conversations:
         new = [note for note in found.values() if note.id not in known and note.at > self._began]
         self._notes = sorted(new, key=lambda note: note.at)[-MAX_NOTES:]
 
-    def _new(self, text: str, now: datetime, *, tainted: bool, exchange: bool = False) -> Note:
+    def _new(
+        self,
+        text: str,
+        now: datetime,
+        *,
+        tainted: bool,
+        exchange: bool = False,
+        opens: tuple[str, ...] = (),
+    ) -> Note:
         return Note(
             id=uuid.uuid4().hex,
             at=max(now, self._began + _TICK),
             text=truncate(text, NOTE_LIMIT),
             tainted=tainted,
             exchange=exchange,
+            opens=opens,
             device=self.device,
         )
 
@@ -353,6 +371,7 @@ class Conversations:
             read_untrusted=conversation.state.read_untrusted,
             said=tuple(conversation.state.said),
             now_from=conversation.state.now_from,
+            addresses=conversation.state.addresses,
             notes=tuple(conversation.notes),
             past=tuple(conversation.past),
             on=conversation.on,

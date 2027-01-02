@@ -29,6 +29,10 @@ in the feature reference.
 > **Settings → Model** instead (`GROOT_ANTHROPIC_API_KEY`, `GROOT_OPENAI_API_KEY`). A key in the service's
 > environment wins.
 
+**Add a backup** in **Settings → Model → Backup models** (or `uv run groot settings set backup_models anthropic`). When the
+model you chose reaches its limit or can't be reached, Groot goes on with the next one on the list, in the middle of a task too,
+and says so under the answer. A backup needs its own key or sign-in, as above; its settings show on the same page once it is on the list.
+
 Answers are tuned to come fast: `effort` is `low`, and on a ChatGPT plan
 `chatgpt_fast_mode` is on, which uses up the plan's allowance faster. The tools Groot
 makes for itself are written by the strongest model on the same account

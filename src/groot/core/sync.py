@@ -70,6 +70,7 @@ OF_THE_USER = {
     "reminders": "reminders",
     NOTEBOOK: "entries",
     "toolbox": "tools",
+    "skills": "skills",
     JOURNAL: "entries",
 }
 # What there is in each database, for the user.
@@ -81,6 +82,7 @@ IN_WORDS = {
     NOTEBOOK: "the notebook",
     "board": "the whiteboard",
     "toolbox": "made tools",
+    "skills": "skills",
     "groot": "activity",
     JOURNAL: "past conversations",
     TRACE: "the timeline",
@@ -172,6 +174,8 @@ class Sync(Follower):
         # marks: what is made here while another device's changes are taken in is still news.
         self._told: dict[str, int] = {}
         self._swept: dict[str, int] = {}
+        # Those whose log still holds what was deleted: somebody was reading them.
+        self._uncleared: set[str] = set()
         self._beside: set[asyncio.Task[Any]] = set()
         devices.followers.append(self)
         devices.answers |= {
@@ -595,6 +599,7 @@ class Sync(Follower):
                     news = True
                     self._told[name] = upto
                     self._sweep(name)
+            self._uncleared = {n for n in self._uncleared if not self._databases[n].empty_log()}
             edited = (renewed_as(kind, key) for kind, key in self._shared.edited())
             return news, {sign_in for sign_in in edited if sign_in}
 
@@ -602,8 +607,11 @@ class Sync(Follower):
         """What was deleted takes with it all that was kept of it."""
         db = self._databases[name]
         upto = db.upto()
-        self._shared.erase(name, db.deleted(self._swept[name]))
+        gone = db.deleted(self._swept[name])
+        self._shared.erase(name, gone)
         self._swept[name] = upto
+        if gone and not db.empty_log():
+            self._uncleared.add(name)
 
     def _tell(self) -> None:
         for device in self._devices.live():
@@ -649,7 +657,7 @@ class Sync(Follower):
 
     async def _get_all(self, device: str) -> None:
         await self._ready()
-        self._asked[device] = self._clock()
+        since = self._asked[device] = self._clock()
         more = True
         while more:
             at = await asyncio.to_thread(self._cursors, device)
@@ -668,7 +676,7 @@ class Sync(Follower):
             more = bool(reply.get("more"))
         if STORE in alike:
             for follower in self._devices.followers:
-                follower.caught_up(device)
+                follower.caught_up(device, since)
         await self._get_files(device)
 
     def _shared_with(self, device: str, message: Message) -> frozenset[str]:

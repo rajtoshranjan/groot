@@ -45,6 +45,7 @@ JOBS = get_args(JobName)
 # The helper's Logs window reads these lines back; keep the timestamp first.
 LOG_FORMAT = "%(asctime)s.%(msecs)03d %(levelname)s %(name)s: %(message)s"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
+OWN_HELP = "a sign-in this device keeps to itself: your other devices never get it"
 
 
 # Setup
@@ -126,21 +127,31 @@ def cmd_google_login(settings: Settings, _: argparse.Namespace) -> None:
     print(f"Signed in with {', '.join(scopes)}.\nToken stored at {settings.google_token_path}")
 
 
-def cmd_chatgpt_login(settings: Settings, args: argparse.Namespace) -> None:
-    from groot.llm.chatgpt_auth import login
+def _renewed_by_others(settings: Settings, *, shared: bool) -> bool:
+    """Whether signing in again is best kept to this device: it couldn't renew the one your
+    devices share. `shared`: whether there is one."""
+    from groot.core.signins import only_others_renew
 
-    path = settings.chatgpt_device_auth_path if args.here else settings.chatgpt_auth_path
+    return not settings.can_be_master or (shared and only_others_renew(settings))
+
+
+def cmd_chatgpt_login(settings: Settings, args: argparse.Namespace) -> None:
+    from groot.llm.chatgpt_auth import is_signed_in, login, login_path
+    from groot.llm.registry import providers_used
+
+    shared = is_signed_in(settings.chatgpt_auth_path)
+    path = login_path(settings, here=args.here or _renewed_by_others(settings, shared=shared))
     signed_in = login(path)
     print(f"Signed in with ChatGPT as {signed_in.email or 'your account'}.")
     print(f"Token stored at {path}")
-    if settings.llm_provider != "chatgpt":
+    if "chatgpt" not in providers_used(settings):
         print("To use it, set GROOT_LLM_PROVIDER=chatgpt in .env and restart the service.")
 
 
 def cmd_chatgpt_logout(settings: Settings, args: argparse.Namespace) -> None:
-    from groot.llm.chatgpt_auth import logout
+    from groot.llm.chatgpt_auth import logout, sign_in_path
 
-    if logout(settings.chatgpt_device_auth_path if args.here else settings.chatgpt_auth_path):
+    if logout(settings.chatgpt_device_auth_path if args.here else sign_in_path(settings)):
         print("Signed out of ChatGPT: the sign-in is revoked and its tokens deleted.")
     else:
         print("Not signed in with ChatGPT.")
@@ -245,10 +256,12 @@ def cmd_client_settings(settings: Settings, _: argparse.Namespace) -> None:
 
 def _ocp_health_url(settings: Settings) -> str | None:
     """OCP's health check when the model is reached through it on this machine."""
+    from groot.llm.registry import providers_used
+
     url = urlsplit(settings.compat_base_url)
     if (
         settings.service_url
-        or settings.llm_provider != "openai_compatible"
+        or "openai_compatible" not in providers_used(settings)
         or url.hostname not in LOOPBACK_HOSTS
     ):
         return None
@@ -262,6 +275,8 @@ def _ask(settings: Settings, event: dict[str, object], *, as_json: bool) -> dict
         print(json.dumps(body), flush=True)
         return body
     print(body["answer"])
+    if note := body.get("note"):
+        print(f"\n({note})")
     proposals: list[dict[str, Any]] = body.get("proposals", [])
     for proposal in proposals:
         print()
@@ -365,7 +380,7 @@ def cmd_actions(settings: Settings, args: argparse.Namespace) -> None:
 def cmd_confirm(settings: Settings, args: argparse.Namespace) -> None:
     if args.json:
         # For the helper, which has already shown it in full and asked.
-        outcome = client.request(settings, "POST", f"/actions/{args.action_id}/confirm")
+        outcome = client.confirm(settings, args.action_id)
         print(json.dumps(outcome))
         return
     proposals: list[dict[str, Any]] = client.request(settings, "GET", "/actions")
@@ -376,7 +391,7 @@ def cmd_confirm(settings: Settings, args: argparse.Namespace) -> None:
     if not args.yes and input("\nRun exactly this? [y/N] ").strip().lower() != "y":
         print("Not run. It stays pending until it expires.")
         return
-    outcome = client.request(settings, "POST", f"/actions/{args.action_id}/confirm")
+    outcome = client.confirm(settings, args.action_id)
     print(f"{outcome['status']}: {outcome['output']}")
 
 
@@ -407,6 +422,9 @@ def cmd_reminders(settings: Settings, args: argparse.Namespace) -> None:
     if args.action == "ring":
         rang = client.request(settings, "POST", "/reminders/ring") is not None
         print("Said what was due." if rang else "Another device says it.")
+        return
+    if args.action == "next":
+        print(client.request(settings, "GET", "/reminders/next")["at"] or "")
         return
     reminders: list[dict[str, Any]] = client.request(settings, "GET", "/reminders")
     if args.json:
@@ -578,6 +596,8 @@ def cmd_devices(settings: Settings, args: argparse.Namespace) -> None:
                 )
             if len(view["devices"]) > 1 and not view["always_on"]:
                 print("None of them is always on: reminders wait while all your devices sleep.")
+            if view["borrowed"]:
+                print(view["borrowed"])
 
 
 def _add_device(settings: Settings, *, only_code: bool) -> None:
@@ -873,6 +893,70 @@ def _change_tool(settings: Settings, args: argparse.Namespace, tool: dict[str, A
             print(f"{tool['name']}: done.")
 
 
+def cmd_skills(settings: Settings, args: argparse.Namespace) -> None:
+    """How things are done for you: listed, written, or one of them changed."""
+    match args.action:
+        case "add":
+            try:
+                text = Path(args.file).expanduser().read_text() if args.file else sys.stdin.read()
+            except (OSError, UnicodeDecodeError) as exc:
+                raise GrootError(f"that file can't be read: {exc}") from exc
+            if not text.strip():
+                raise GrootError("expected a skill, in a file or on stdin")
+            client.request(settings, "POST", "/skills", {"file": text})
+            print("Saved.")
+            return
+        case "save":
+            try:
+                skill = json.loads(sys.stdin.readline())
+            except ValueError as exc:
+                raise GrootError("expected a line of JSON on stdin") from exc
+            client.request(settings, "POST", "/skills", skill)
+            print("Saved.")
+            return
+    listing = client.request(settings, "GET", "/skills")
+    if args.action is not None:
+        _change_skill(settings, args, listing)
+        return
+    if args.json:
+        print(json.dumps(listing))
+        return
+    if not listing["skills"] and not listing["drafts"]:
+        print("Groot has no skills yet. Teach it one: “from now on, write my reports like this…”")
+    for skill in listing["drafts"]:
+        what = f"would change “{skill['changes']}”" if skill["changes"] else "waits for you"
+        print(f"[{skill['id']}] {skill['title']} (draft, {what}): {skill['when']}")
+    for skill in listing["skills"]:
+        print(f"[{skill['id']}] {skill['title']}{'' if skill['on'] else ' (off)'}: {skill['when']}")
+    for skill in listing["deleted"]:
+        print(f"[{skill['id']}] {skill['title']} (deleted): {skill['when']}")
+
+
+def _change_skill(
+    settings: Settings, args: argparse.Namespace, listing: dict[str, list[dict[str, Any]]]
+) -> None:
+    from groot.domain.skills import Skill, as_markdown
+
+    # A draft that would change a skill is called the same.
+    first, then = ("drafts", "skills") if args.action == "keep" else ("skills", "drafts")
+    among = listing["deleted"] if args.action == "restore" else [*listing[first], *listing[then]]
+    wanted = args.skill.casefold()
+    skill = next((s for s in among if wanted in (s["id"], s["title"].casefold())), None)
+    if skill is None:
+        raise GrootError(f"no skill {args.skill!r}; `groot skills` lists them")
+    path = f"/skills/{skill['id']}"
+    match args.action:
+        case "show":
+            text = {part: skill[part] for part in ("title", "when", "how")}
+            print(as_markdown(Skill.model_construct(**text)), end="")
+        case "delete":
+            client.request(settings, "DELETE", path)
+            print(f"Deleted. `groot skills restore {skill['id']}` brings it back.")
+        case action:
+            client.request(settings, "POST", f"{path}/{action}")
+            print(f"{skill['title']}: done.")
+
+
 def cmd_board(settings: Settings, args: argparse.Namespace) -> None:
     """The whiteboard: shown, watched by the helper, or one of its cards changed."""
     if args.watch:
@@ -1124,6 +1208,7 @@ def cmd_settings(settings: Settings, args: argparse.Namespace) -> None:
 def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
     """Your MCP servers: the same registry Settings → MCP Servers edits."""
     from groot.bootstrap import beside_the_service
+    from groot.core.signins import only_others_renew
     from groot.integrations.google.files import GoogleFiles, uses_files
     from groot.storage.this_device import this_device
     from groot.tools import manage
@@ -1140,6 +1225,7 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
             auth_dir=settings.mcp_auth_dir,
             google_files=google.signed_in,
             names=_names_of_devices(settings),
+            borrows=only_others_renew(settings),
         )
         if getattr(args, "json", False):
             print(json.dumps(servers))
@@ -1153,7 +1239,8 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
                 notes.append(f"used only by {server['behind']}")
             if server["signed_in"] is not None:
                 login = f"mcp login {server['name']}" if server["added"] else "google-login"
-                notes.append("signed in" if server["signed_in"] else f"run `groot {login}`")
+                state = "signed in" if server["signed_in"] else f"run `groot {login}`"
+                notes.append("signed in by your other devices" if server["borrowed"] else state)
             print(f"{server['name']}  ({', '.join(notes)})  {server['target']}")
             secrets = server["env"] + server["headers"]
             if secrets:
@@ -1189,7 +1276,7 @@ def cmd_mcp(settings: Settings, args: argparse.Namespace) -> None:
             print(f"{tool['name']}: {tool['level']}{hint}\n    {tool['description']}")
         return
     if action in ("login", "logout"):
-        _mcp_sign_in(settings, registry, args.name, signing_in=action == "login")
+        _mcp_sign_in(settings, registry, args.name, signing_in=action == "login", here=args.here)
         return
     if action == "save":
         registry = _mcp_save(settings, registry, _draft(sys.stdin.read()))
@@ -1242,8 +1329,11 @@ def _mcp_save(settings: Settings, registry: "Registry", draft: "Draft") -> "Regi
     return saved
 
 
-def _mcp_sign_in(settings: Settings, registry: "Registry", name: str, *, signing_in: bool) -> None:
-    """Signs in to your server through the browser, or forgets that sign-in."""
+def _mcp_sign_in(
+    settings: Settings, registry: "Registry", name: str, *, signing_in: bool, here: bool
+) -> None:
+    """Signs in to your server through the browser, or forgets that sign-in. `here`: one that
+    this device has to itself."""
     from groot.integrations.google.files import uses_files
     from groot.tools import oauth
 
@@ -1256,10 +1346,16 @@ def _mcp_sign_in(settings: Settings, registry: "Registry", name: str, *, signing
     if spec.auth != "oauth":
         raise ConfigError(f"{name!r} doesn't sign in through the browser")
     if not signing_in:
-        forgot = oauth.sign_out(settings.mcp_auth_dir, name)
+        auth_dir = settings.mcp_auth_dir
+        forgot = oauth.sign_out(
+            oauth.own_dir(auth_dir) if here else oauth.used_dir(auth_dir, spec), name
+        )
         print(f"Signed out of {name}." if forgot else f"{name} wasn't signed in.")
         return
-    tools = asyncio.run(oauth.sign_in(spec, settings.mcp_auth_dir))
+    shared = oauth.signed_in(settings.mcp_auth_dir, spec)
+    here = here or _renewed_by_others(settings, shared=shared)
+    folder = oauth.login_dir(settings.mcp_auth_dir, spec, here=here)
+    tools = asyncio.run(oauth.sign_in(spec, folder))
     print(f"Signed in to {name}: it offers {tools} tool{'s' if tools != 1 else ''}.")
 
 
@@ -1525,11 +1621,7 @@ def _parser() -> argparse.ArgumentParser:
         ("chatgpt-login", "use your ChatGPT plan for the model, no API key"),
         ("chatgpt-logout", "revoke the ChatGPT sign-in and delete its tokens"),
     ):
-        sub.add_parser(name, help=about).add_argument(
-            "--here",
-            action="store_true",
-            help="a sign-in this device keeps to itself: your other devices never get it",
-        )
+        sub.add_parser(name, help=about).add_argument("--here", action="store_true", help=OWN_HELP)
     sub.add_parser("rules-check", help="validate your mail rulebook and list its rules")
     notify_test = sub.add_parser("notify-test", help="send a test message to each selected channel")
     notify_test.add_argument(
@@ -1606,6 +1698,7 @@ def _parser() -> argparse.ArgumentParser:
     reminders_sub.add_parser(
         "ring", help="say what is due, unless another device does (a phone's alarm)"
     )
+    reminders_sub.add_parser("next", help="when a reminder or a to-do is next due (for a phone)")
     tasks = sub.add_parser("tasks", help="queued, running and recent tasks, with notes")
     tasks.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     tasks_sub = tasks.add_subparsers(dest="action")
@@ -1638,6 +1731,23 @@ def _parser() -> argparse.ArgumentParser:
             one.add_argument("access", help="the website or folder, as listed")
     cancel = tools_sub.add_parser("cancel-timer", help="cancel one of their timers")
     cancel.add_argument("timer_id")
+    skills = sub.add_parser("skills", help="how things are done for you, which Groot goes by")
+    skills.add_argument("--json", action="store_true", help="machine-readable")
+    skills_sub = skills.add_subparsers(dest="action")
+    for action, about in (
+        ("show", "print it, as a SKILL.md"),
+        ("keep", "have a draft used from now on"),
+        ("on", "turn it on"),
+        ("off", "turn it off"),
+        ("back", "go back to what it said before the last change"),
+        ("delete", "delete it"),
+        ("restore", "bring a deleted one back"),
+    ):
+        one = skills_sub.add_parser(action, help=about)
+        one.add_argument("skill", help="its id or title")
+    skills_add = skills_sub.add_parser("add", help="add one from a SKILL.md, or from stdin")
+    skills_add.add_argument("file", nargs="?")
+    skills_sub.add_parser("save", help="save one from a line of JSON on stdin (the apps)")
     board = sub.add_parser("board", help="Groot's whiteboard: what it drew for you")
     board.add_argument("--json", action="store_true", help="machine-readable")
     board.add_argument(
@@ -1787,10 +1897,13 @@ def _parser() -> argparse.ArgumentParser:
     mcp_sub.add_parser(
         "connect", help="add a ready-made server that needs no tokens, such as google_drive"
     ).add_argument("name")
-    mcp_sub.add_parser("login", help="sign in to your server through the browser").add_argument(
-        "name"
-    )
-    mcp_sub.add_parser("logout", help="forget the sign-in to your server").add_argument("name")
+    for name, text in (
+        ("login", "sign in to your server through the browser"),
+        ("logout", "forget the sign-in to your server"),
+    ):
+        signs = mcp_sub.add_parser(name, help=text)
+        signs.add_argument("name")
+        signs.add_argument("--here", action="store_true", help=OWN_HELP)
     for name, text in (
         ("remove", "remove your server"),
         ("on", "turn a server on"),
@@ -1867,6 +1980,7 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "devices": cmd_devices,
     "workspace": cmd_workspace,
     "tools": cmd_tools,
+    "skills": cmd_skills,
     "board": cmd_board,
     "run-job": cmd_run_job,
     "voice": cmd_voice,
