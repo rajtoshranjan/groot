@@ -19,6 +19,7 @@ from groot.agent.skills import ALL_SKILLS, Skills
 from groot.config import REPO_ROOT, Settings, is_service
 from groot.core import shared_files
 from groot.core.actions import ActionExecutor
+from groot.core.approvals import Approvals
 from groot.core.board import Board
 from groot.core.chat import Chat
 from groot.core.devices import Devices, has_battery, this_machine
@@ -35,6 +36,7 @@ from groot.core.jobs.made_tools import MadeToolsJob
 from groot.core.jobs.mail_alerts import MailAlertJob
 from groot.core.jobs.purge import PurgeJob
 from groot.core.jobs.reminders import ReminderJob
+from groot.core.jobs.scheduled import ScheduledTasksJob
 from groot.core.jobs.skills import SkillsJob
 from groot.core.lost import Lost, SignInHeld, end_sign_ins
 from groot.core.master import Master
@@ -45,6 +47,7 @@ from groot.core.presence import Presence
 from groot.core.privacy import Privacy
 from groot.core.reminders import ReminderList
 from groot.core.restarts import Restarts
+from groot.core.schedules import Schedules
 from groot.core.signins import SignIns, borrows_chatgpt
 from groot.core.skills import SkillBook, after_learning
 from groot.core.sync import Sync
@@ -68,6 +71,7 @@ from groot.llm.registry import build_answering, build_writer
 from groot.machine import on_android
 from groot.notify.registry import build_notifiers
 from groot.servers.reminders.store import ReminderStore
+from groot.servers.schedules.store import ScheduleStore
 from groot.servers.skills.store import SkillStore
 from groot.servers.tasks.store import TaskStore
 from groot.servers.todos.store import TodoStore
@@ -76,6 +80,7 @@ from groot.servers.whiteboard.store import BoardStore
 from groot.servers.workspace.store import Notebook
 from groot.shared_settings import checked, only_here
 from groot.storage.actions import ActionStore
+from groot.storage.approvals import ApprovalStore
 from groot.storage.database import connect
 from groot.storage.devices import DeviceStore
 from groot.storage.journal import Journal
@@ -102,8 +107,10 @@ class Services:
     handler: EventHandler
     request_log: RequestLog
     actions: ActionExecutor
+    approvals: Approvals
     todos: TodoList
     reminders: ReminderList
+    schedules: Schedules
     tasks: TaskBoard
     history: History
     memories: Memories
@@ -288,6 +295,8 @@ async def open_services(
                 action_store = ActionStore(conn, device=group.devices.here)
                 proactive = ProactiveLog(conn)
                 writes = WriteLog(conn)
+                approvals = ApprovalStore(settings.approvals_path)
+                stack.callback(approvals.close)
                 here, chat_app = build_notifiers(settings)
                 presence = Presence(group.devices, clock=now_utc)
                 finished = Finished()
@@ -334,6 +343,7 @@ async def open_services(
                         journal_retention=timedelta(days=settings.journal_days),
                         hub=hub,
                         sync=group.sync,
+                        approvals=approvals,
                     ),
                 }
                 if journal is not None:
@@ -366,6 +376,8 @@ async def open_services(
                     code=code_mode(settings, hub, sandbox),
                     made=made,
                     skills=skills,
+                    approvals=approvals,
+                    words_count=settings.act_when_asked,
                 )
                 working_out = None
                 if skills is not None and settings.learn_skills:
@@ -410,6 +422,14 @@ async def open_services(
                 )
                 await handler.tell_cut_off()
                 stack.push_async_callback(handler.close)
+                later = ScheduledTasksJob(
+                    hub=hub,
+                    handle=handler.handle,
+                    notifier=notifier,
+                    quiet_hours=settings.quiet_window,
+                )
+                jobs["scheduled_tasks"] = later
+                stack.push_async_callback(later.close)
                 handler.talks = Talks(
                     group.devices,
                     handler.conversations,
@@ -421,25 +441,31 @@ async def open_services(
                 group.restarts.idle = lambda: handler.idle and not group.busy()
                 group.restarts.at_work = work.at_work
                 group.sync.changed = Synced(settings, env, hub, board, agent, work, group.restarts)
+                actions = ActionExecutor(
+                    hub,
+                    action_store,
+                    ttl=timedelta(minutes=settings.action_ttl_minutes),
+                    trace=trace,
+                    then=after_confirming(agent)
+                    | after_learning(agent)
+                    | after_opening(hub, handler)
+                    | work.after_confirming(),
+                    devices=group.devices,
+                    approvals=approvals,
+                )
+                agent.carry_out = actions.carry_out
+                stack.push_async_callback(actions.close)
                 yield Services(
                     handler=handler,
                     telling=notifier,
                     request_log=request_log,
-                    actions=ActionExecutor(
-                        hub,
-                        action_store,
-                        ttl=timedelta(minutes=settings.action_ttl_minutes),
-                        trace=trace,
-                        then=after_confirming(agent)
-                        | after_learning(agent)
-                        | after_opening(hub, handler)
-                        | work.after_confirming(),
-                        devices=group.devices,
-                    ),
+                    actions=actions,
+                    approvals=Approvals(hub, action_store, approvals),
                     todos=TodoList(hub),
                     reminders=ReminderList(hub),
+                    schedules=Schedules(hub, later),
                     tasks=tasks,
-                    history=History(hub, writes, action_store),
+                    history=History(hub, writes, action_store, approvals),
                     memories=memories,
                     toolbox=Toolbox(
                         hub,
@@ -457,6 +483,7 @@ async def open_services(
                         trace,
                         handler.forget_conversation,
                         group.sync,
+                        approvals,
                     ),
                     workspaces=workspaces,
                     finished=finished,
@@ -630,6 +657,8 @@ def make_databases(settings: Settings) -> None:
         BoardStore(settings.board_path),
         ToolboxStore(settings.toolbox_path, device=this_device(settings.data_dir)),
         SkillStore(settings.skills_path),
+        ApprovalStore(settings.approvals_path),
+        ScheduleStore(settings.schedules_path),
         Journal(settings.journal_path),
         TraceLog(settings.trace_db_path),
     ):

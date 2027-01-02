@@ -10,10 +10,12 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 
-from groot.agent.asked import asked_for
+from groot.agent.approvals import CarryOut, may_be_approved
+from groot.agent.asked import asked_for, ordered
 from groot.agent.background import BACKGROUND_WORK, BACKGROUND_WORK_SPEC, Background, Front
 from groot.agent.code import RUN_CODE, CodeMode
 from groot.agent.code_run import HANDS_ON, Call, Ran
+from groot.agent.files import HELD, Attached, block, pictures
 from groot.agent.follow import Changed, Follow, Reading
 from groot.agent.instant import Instant, is_browser
 from groot.agent.made import (
@@ -54,10 +56,13 @@ from groot.agent.steering import Steering
 from groot.agent.values import to_text
 from groot.agent.writer import WRITINGS, Job, Written
 from groot.config import Effort
+from groot.domain.approvals import ASKED, Rule
 from groot.domain.intent import in_own_words
 from groot.domain.made import MAKE_TOOL, RUN_MADE_TOOL, TOOLBOX
 from groot.domain.permissions import Decision, PermissionLevel, RunState, decide
+from groot.domain.schedules import SCHEDULE_TASK, Alone
 from groot.domain.screen import (
+    ALREADY_TOLD,
     CLOSING_LIMIT,
     NO_WINDOW,
     NOT_SHOWN,
@@ -80,6 +85,7 @@ from groot.llm.base import (
     Usage,
 )
 from groot.storage.actions import ActionStore, PendingAction
+from groot.storage.approvals import ApprovalStore
 from groot.storage.trace import NO_TRACE, Trace
 from groot.storage.writes import Write, WriteLog, ref_of
 from groot.tools.hub import SEPARATOR, WHOLE_RESULT_LIMIT, RegisteredTool, ToolHub
@@ -135,6 +141,12 @@ class AgentRun:
     skills: list[str] = field(default_factory=list)
     # The user said while it ran that it should go differently.
     corrected: bool = False
+    # What the user says to it while it works.
+    steer: Steering = field(default_factory=Steering)
+    # Done at a time the user had set: nobody is there to say yes to a web page.
+    alone: bool = False
+    # Something was changed or proposed, or may have been: not to be done over.
+    changed: bool = False
     # Whether a voice client reads the answer aloud (see `_keep_quiet`).
     speak: bool = True
     # An emoji to show for words that weren't meant for Groot; mostly none.
@@ -181,6 +193,14 @@ class Conversation:
     given: set[str] = field(default_factory=set)
     # The device the model was last told the user is on (core/talks.py).
     on: str = ""
+    # The files the user sent in it, and those its transcript doesn't hold yet.
+    files: list[Attached] = field(default_factory=list)
+    missing: list[Attached] = field(default_factory=list)
+
+    def goes_on_from(self, other: "Conversation") -> None:
+        """Takes up the files of one it follows, for its first question."""
+        self.files = list(other.files)
+        self.missing = list(other.files)
 
     def history(self) -> str:
         exchanges = [note.text for note in self.past if note.exchange][-RECENT:]
@@ -222,6 +242,15 @@ _NOT_OPENED = (
     "yourself. Say in one line which page you would open, or answer from what you have."
 )
 _NOBODY_THERE = "Not run: this runs on a timer, and nobody is there to say yes to a change."
+_NOBODY_TO_LOOK = (
+    "Not opened: you put this address together yourself after reading other people's text, and "
+    "nobody is there to look at it first. Open one that a page or a search names, or go on with "
+    "what you have."
+)
+_NOT_FROM_HERE = (
+    "Not scheduled: what you do on a schedule can't schedule more. Tell the user what you would "
+    "set up, and they can ask for it."
+)
 # How long making a tool may take in all, while a client waits for it (client.py,
 # ASK_TIMEOUT) and in the background, where nobody does: one writing on a high effort
 # takes up to five minutes, and there may be three.
@@ -255,6 +284,9 @@ STEP_CHARS = 1_000
 TRACED_CHARS = 20_000
 COMPUTER = "computer"
 SCREENSHOT = f"{COMPUTER}{SEPARATOR}screenshot"
+CONFIRM = f"{COMPUTER}{SEPARATOR}confirm"
+# Internal: the same, once the user's own words have ordered the step.
+CONFIRM_ORDERED = f"{COMPUTER}{SEPARATOR}confirm_ordered"
 REMEMBER = "memory__remember"
 DRAW = "whiteboard__show"
 
@@ -281,6 +313,8 @@ class AgentLoop:
         code: CodeMode | None = None,
         made: MadeTools | None = None,
         skills: Skills | None = None,
+        approvals: ApprovalStore | None = None,
+        words_count: bool = False,
     ) -> None:
         """`control_rounds` is the budget once a run starts a task on the Mac,
         one round per step; without it a task gets `max_rounds` like a question.
@@ -288,7 +322,9 @@ class AgentLoop:
         transcript starts over from the plan past `start_over_tokens`.
         `learns` says lasting facts are saved from the user's words afterwards.
         `code`, when given, has the tools the model calls from code it writes, `made`
-        the tools it made to keep, and `skills` how things are done for the user."""
+        the tools it made to keep, and `skills` how things are done for the user.
+        `approvals` has what the user approved for good, and `words_count` says that
+        what their own words order needs no click as well (docs/approvals.md)."""
         self._provider = provider
         self._hub = hub
         self._actions = actions
@@ -304,8 +340,13 @@ class AgentLoop:
         self._skills = skills
         # The runs that go on while the user does something else.
         self.background = Background()
+        self._approvals = approvals
+        self._words_count = words_count
         # What follows from a change of Groot's own data (core/board.py).
         self.follow: Follow | None = None
+        # Runs a proposal the user has already said yes to (core/actions.py). Without
+        # it every one waits for a click.
+        self.carry_out: CarryOut | None = None
 
     @property
     def provider(self) -> BaseLLMProvider:
@@ -361,6 +402,7 @@ class AgentLoop:
         now: datetime,
         request_id: str,
         screen: ScreenCapture | None = None,
+        files: Sequence[Attached] = (),
         can_fill: bool = False,
         can_control: bool = False,
         steering: Steering | None = None,
@@ -368,14 +410,17 @@ class AgentLoop:
         look_first: bool = False,
         say: Say | None = None,
         overhearing: bool = False,
+        sure: bool = True,
         progress: AgentRun | None = None,
         front: Front | None = None,
         away: bool = False,
+        alone: Alone | None = None,
     ) -> AgentRun:
         """Answer one question, the first in `conversation` or a follow-up.
 
         `screen` is the user's front window, captured because they asked: other
-        people's text, so the conversation is tainted from here on. `can_fill`
+        people's text, so the conversation is tainted from here on. So are `files`,
+        which they sent with it. `can_fill`
         says whether the client can type into the user's focused field this time,
         and `can_control` whether it can do steps on the user's Mac.
         `steering` carries what the user says while it works (stop, pause,
@@ -385,9 +430,11 @@ class AgentLoop:
         asking for one. `say`, for a voice client, gets the reply a sentence at
         a time while the model writes it, so speaking starts with the first.
         `overhearing` says the words were heard without Groot's name: when they
-        weren't meant for it, the run ends as OVERHEARD. `front` says whether the
+        weren't meant for it, the run ends as OVERHEARD. `sure` says that what they
+        order needs no other yes. `front` says whether the
         user still waits for it, or has turned to something else (agent/background.py).
-        `away` says that they asked from a chat app and don't see the Mac.
+        `away` says that they asked from a chat app and don't see the Mac, and `alone`
+        that they asked for it earlier, and aren't there now.
         """
         image = None
         if screen is not None and screen.image_base64:
@@ -402,10 +449,25 @@ class AgentLoop:
             self._trace.step(
                 request_id, "screen", "your window", detail={"picture": image is not None}
             )
+        for file in files:
+            self._trace.step(
+                request_id,
+                "file",
+                "picture" if file.picture else "file",
+                status="error" if file.problem else "ok",
+                detail={"characters": len(file.text)},
+            )
+        if files:
+            conversation.state.read_untrusted = True
+            text = "\n".join(file.text for file in files)
+            conversation.state.addresses = conversation.state.addresses.reading(text, bare=True)
+        sent, conversation.missing = [*conversation.missing, *files], []
+        conversation.files = [*conversation.files, *files][-HELD:]
         session = conversation.session
         run = progress if progress is not None else AgentRun()
         state = conversation.state
-        steer = steering or Steering()
+        steer = run.steer = steering or Steering()
+        run.alone = alone is not None
         front = front or Front()
         earlier, conversation.notes = conversation.notes, []
         recap, conversation.recap = conversation.recap, ""
@@ -420,17 +482,18 @@ class AgentLoop:
             recap=recap,
             overhearing=overhearing,
             away=away,
+            alone=alone,
         )
+        asked += block(sent)
         asked += await self._bring_skill(question, conversation, run, now, request_id)
         captured = image
         if look_first and can_control and image is None:
             note, image = await self._look(state, run, now, request_id)
             asked += note
-        session.add_user_text(asked, image)
-        run.images += int(image is not None)
+        session.add_user_text(asked, image, pictures(sent))
+        run.images += int(image is not None) + len(pictures(sent))
         conversation.questions += 1
-        state.now_from = len(state.said)
-        state.said.append(question)
+        state.asks(question, sure=sure)
 
         previous_image = image
         first_turn = conversation.questions == 1
@@ -450,7 +513,8 @@ class AgentLoop:
                 )
                 wanted = "\n".join([wanted, *corrections])
                 run.corrected = True
-                state.said.extend(corrections)
+                for said in corrections:
+                    state.adds(said, sure=steer.sure)
             started = time.monotonic()
             spoken = (
                 SpokenReply(
@@ -516,8 +580,8 @@ class AgentLoop:
                 first_turn = True
                 if not recap and (before := conversation.history()):
                     asked = before + "\n\n" + asked
-                session.add_user_text(_widened(asked, run), image)
-                run.images += int(image is not None)
+                session.add_user_text(_widened(asked, run), image, pictures(sent))
+                run.images += int(image is not None) + len(pictures(sent))
                 continue
 
             if turn.stop is StopReason.TOOL_USE and turn.tool_calls:
@@ -573,8 +637,11 @@ class AgentLoop:
                             task_id=run.plan.task_id,
                             earlier=earlier,
                             recap=recap or conversation.history(),
+                            away=away,
+                            alone=alone,
                         )
-                        asked = self._with_skills(asked, conversation)
+                        sent = conversation.files
+                        asked = self._with_skills(asked + block(sent), conversation)
                         session, previous_image = await self._start_over(
                             conversation,
                             start_over_turn(_widened(asked, run), task),
@@ -605,7 +672,7 @@ class AgentLoop:
                 run.outcome, run.speak = Outcome.OVERHEARD, False
                 run.reaction = reaction_in(turn.text)
                 # Nor are they the user's own words for a fact to remember.
-                del state.said[state.now_from :]
+                state.takes_back()
                 return run
             if (
                 run.plan
@@ -705,9 +772,9 @@ class AgentLoop:
         look: bool,
     ) -> tuple[LLMSession, ImageInput | None]:
         """Goes on with a planned task in an empty transcript: `told` is the request with
-        its context and the plan with what was found. With them goes the screen, as it is
-        now with `look`, else as the user `captured` it. What the conversation was exposed
-        to stays."""
+        its context and the plan with what was found. With them go the files the user sent
+        and the screen, as it is now with `look`, else as they `captured` it. What the
+        conversation was exposed to stays."""
         image = captured
         if look:
             note, seen = await self._look(conversation.state, run, now, request_id)
@@ -716,8 +783,9 @@ class AgentLoop:
             conversation.profile, effort=conversation.effort, scope=conversation.scope
         )
         conversation.session = fresh.session
-        conversation.session.add_user_text(told, image)
-        run.images += int(image is not None)
+        shown = pictures(conversation.files)
+        conversation.session.add_user_text(told, image, shown)
+        run.images += int(image is not None) + len(shown)
         self._trace.step(
             request_id, "plan", "transcript shortened", detail={"tokens": conversation.tokens}
         )
@@ -1338,8 +1406,6 @@ class AgentLoop:
         run.finished, run.replied = None, ""
         if tool is None:
             return ToolOutcome(call.id, f"Unknown tool {call.name!r}.", is_error=True)
-        if tool.tool_name in tool.server.approval_tools:
-            run.must_speak = True
         filling = tool.permission is PermissionLevel.LOCAL_INPUT
         if filling and not can_fill:
             return ToolOutcome(
@@ -1358,6 +1424,8 @@ class AgentLoop:
                 is_error=True,
             )
 
+        if run.alone and call.name == SCHEDULE_TASK:
+            return ToolOutcome(call.id, _NOT_FROM_HERE, is_error=True)
         opens = tool.server.opens(call.arguments)
         decision = decide(
             tool.permission,
@@ -1365,6 +1433,8 @@ class AgentLoop:
             asked_only=tool.server.asked_only,
             confirm_after_untrusted=tool.server.confirm_after_untrusted,
             opens=opens,
+            approved=self._rule_for(tool, call) is not None,
+            words_count=self._words_count,
         )
         state.addresses = state.addresses.writing(call.arguments)
         if decision is Decision.IF_ASKED:
@@ -1377,14 +1447,21 @@ class AgentLoop:
                     return ToolOutcome(call.id, _LEARNED_LATER)
                 asked = False
             decision = Decision.ALLOW if asked else Decision.CONFIRM
-        if decision is Decision.CONFIRM:
+        reads = tool.permission is PermissionLevel.READ
+        if run.alone and reads and decision is not Decision.ALLOW:
+            return ToolOutcome(call.id, _NOBODY_TO_LOOK, is_error=True)
+        run.changed = run.changed or not reads
+        if decision is not Decision.ALLOW or may_be_approved(tool):
             missing = sorted(required(tool.spec.input_schema) - set(call.arguments))
             if missing:
                 # It could not run, or would not say in full what it changes.
                 return ToolOutcome(
                     call.id, f"Not proposed: it needs {', '.join(missing)}.", is_error=True
                 )
-            # Never run: store the exact call for the user to confirm or reject.
+            why = await self._already_allowed(call, tool, decision, state, run, now, request_id)
+            if halted := run.steer.halted:
+                return ToolOutcome(call.id, _NOT_RUN[halted], is_error=True)
+            # Store the exact call, for the user to confirm or reject unless they have already.
             action = self._actions.propose(
                 request_id=request_id,
                 tool=call.name,
@@ -1393,9 +1470,11 @@ class AgentLoop:
                 tainted=state.read_untrusted,
                 now=now,
             )
+            if why and (ran := await self._run_unasked(call, tool, action, why, state, run, now)):
+                return ran
             run.proposals.append(action)
             log.info("tool %s (%s) proposed as action %s", call.name, tool.permission, action.id)
-            if opens:
+            if reads:
                 # An error, so that code doesn't take this for what the page says.
                 return ToolOutcome(call.id, _NOT_OPENED.format(id=action.id), is_error=True)
             return ToolOutcome(
@@ -1405,6 +1484,12 @@ class AgentLoop:
             )
 
         state.addresses = state.addresses.opening(opens)
+        if call.name == CONFIRM and self._words_count:
+            step = {"on_their_mac": call.arguments.get("action")}
+            if await self._is_ordered(call, step, state, run, now, request_id):
+                tool = self._hub.lookup(CONFIRM_ORDERED) or tool
+            if halted := run.steer.halted:
+                return ToolOutcome(call.id, _NOT_RUN[halted], is_error=True)
         started = time.monotonic()
         try:
             result = await self._hub.call(tool, call.arguments, whole=whole)
@@ -1434,6 +1519,8 @@ class AgentLoop:
             state.addresses = state.addresses.reading(result.content)
         if call.name == READ_SKILL and not result.is_error:
             run.skills += title_read(result.content)
+        if call.name.partition(SEPARATOR)[2] in tool.server.approval_tools:
+            run.must_speak = run.must_speak or ALREADY_TOLD not in result.content
         more = ""
         if controlling:
             # Clicks and keys change nothing Groot keeps: the request log
@@ -1473,6 +1560,105 @@ class AgentLoop:
             return ToolOutcome(call.id, "The text will be typed into the user's field.")
         content = f"{result.content}\n{more}" if more else result.content
         return ToolOutcome(call.id, content, is_error=result.is_error, image=result.image)
+
+    def _rule_for(self, tool: RegisteredTool, call: ToolCall) -> Rule | None:
+        """The user's rule that lets this call run without a click."""
+        if self._approvals is None or not may_be_approved(tool):
+            return None
+        return self._approvals.covering(call.name, tool.permission, call.arguments)
+
+    async def _already_allowed(
+        self,
+        call: ToolCall,
+        tool: RegisteredTool,
+        decision: Decision,
+        state: RunState,
+        run: AgentRun,
+        now: datetime,
+        request_id: str,
+    ) -> str:
+        """Why a change needs no click: the id of the user's rule, or `ASKED` when their own
+        words order it. Empty when it needs one. So does the very same change a second time,
+        which a model makes when it can't tell whether the first one worked."""
+        if (
+            decision not in (Decision.ALLOW, Decision.IF_ORDERED)
+            or self.carry_out is None
+            or _as_text(call) in state.done
+        ):
+            return ""
+        if decision is Decision.IF_ORDERED:
+            change = {
+                "tool": call.name,
+                "does": tool.spec.description,
+                "arguments": call.arguments,
+            }
+            if not await self._is_ordered(call, change, state, run, now, request_id):
+                return ""
+        rule = self._rule_for(tool, call)
+        return rule.id if rule else ASKED
+
+    async def _run_unasked(
+        self,
+        call: ToolCall,
+        tool: RegisteredTool,
+        action: PendingAction,
+        why: str,
+        state: RunState,
+        run: AgentRun,
+        now: datetime,
+    ) -> ToolOutcome | None:
+        """Runs a proposal the user has already said yes to. None when it can't run now: it
+        then waits for them like any other."""
+        if self.carry_out is None:
+            return None
+        started = time.monotonic()
+        state.done.add(_as_text(call))
+        carried = await self.carry_out(action, why, now)
+        if carried is None:
+            return None
+        elapsed = (time.monotonic() - started) * 1000
+        run.timings.add(TOOL + call.name, elapsed)
+        log.info(
+            "tool %s (%s) %s without a click in %d ms",
+            call.name,
+            tool.permission,
+            "failed" if carried.failed else "ran",
+            elapsed,
+        )
+        if tool.server.untrusted(tool.tool_name):
+            state.read_untrusted = True
+        if not carried.failed:
+            run.plan = noted(run.plan, call.name, call.arguments, carried.content)
+        return ToolOutcome(call.id, carried.content, is_error=carried.failed)
+
+    async def _is_ordered(
+        self,
+        call: ToolCall,
+        what: Mapping[str, object],
+        state: RunState,
+        run: AgentRun,
+        now: datetime,
+        request_id: str,
+    ) -> bool:
+        """Whether the user's own words already order `what`, asked apart from the
+        conversation (agent/asked.py). When that can't be told, they are asked."""
+        started = time.monotonic()
+        try:
+            with run.timings.measure(MODEL):
+                verdict = await ordered(self._provider, what, state, now)
+        except LLMError as exc:
+            log.warning("couldn't check who ordered %s (%s)", call.name, type(exc).__name__)
+            return False
+        run.usage += verdict.usage
+        self._trace.step(
+            request_id,
+            "ordered",
+            call.name,
+            status="ok" if verdict.runs else "unsure",
+            duration_ms=(time.monotonic() - started) * 1000,
+            detail={"ordered": verdict.ordered, "expected": verdict.expected},
+        )
+        return verdict.runs
 
     async def _user_asked(
         self,
@@ -1575,6 +1761,11 @@ class AgentLoop:
         run.answer = MARKS.sub("", text).strip() or _FALLBACK_ANSWERS.get(outcome, "")
         run.speak = not (silent or (marked and _keep_quiet(run, question)))
         return run
+
+
+def _as_text(call: ToolCall) -> str:
+    """One text for a call, whatever its id."""
+    return json.dumps([call.name, call.arguments], sort_keys=True)
 
 
 def _may_stay_quiet(run: AgentRun, question: str) -> bool:

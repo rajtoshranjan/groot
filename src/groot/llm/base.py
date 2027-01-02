@@ -10,9 +10,10 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, ClassVar, Literal, Self
+from typing import Any, ClassVar, Self
 
 from groot.config import Effort, Settings
+from groot.domain.attachments import PictureType
 from groot.domain.signins import Renewals
 from groot.errors import LLMError, ModelUnavailable
 
@@ -36,9 +37,10 @@ class ToolCall:
 
 @dataclass(frozen=True)
 class ImageInput:
-    """An image for the model: the user's window, or the screen after a step."""
+    """An image for the model: the user's window, the screen after a step, or a picture the
+    user sent."""
 
-    media_type: Literal["image/jpeg", "image/png"]
+    media_type: PictureType
     data_base64: str
 
     @property
@@ -65,6 +67,11 @@ class ToolOutcome:
 SCREENSHOT_LIMIT = 12
 SCREENSHOTS_KEPT = 3
 SCREENSHOT_REMOVED = "[An earlier screenshot, removed to save space.]"
+# Beside those, a request holds this many of the pictures the user sent: the latest.
+PICTURES_KEPT = 8
+PICTURE_REMOVED = (
+    "[A picture the user sent earlier, removed to save space. They can send it again.]"
+)
 # In place of a reply without words, which not every service takes.
 NO_WORDS = "[No words.]"
 # Pictures aren't sent between the user's devices.
@@ -138,7 +145,11 @@ class LLMSession(ABC):
     """One conversation with the model. Holds the transcript in vendor format."""
 
     @abstractmethod
-    def add_user_text(self, text: str, image: ImageInput | None = None) -> None: ...
+    def add_user_text(
+        self, text: str, image: ImageInput | None = None, files: Sequence[ImageInput] = ()
+    ) -> None:
+        """`image` is the screen, which makes way for later ones. `files` are pictures the
+        user sent, which stay."""
 
     @abstractmethod
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None: ...

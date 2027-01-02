@@ -67,6 +67,7 @@ def test_schedules_from_settings(tmp_path: Path) -> None:
         "purge",
         "morning_briefing",
         "reminders",
+        "scheduled_tasks",
         "heads_up",
         "made_tools",
         "learn",

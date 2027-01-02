@@ -31,6 +31,8 @@ def test_only_what_has_no_set_time_waits_for_quiet_hours_to_end(tmp_path: Path) 
         "“Tell me when” tools": "held",
         "Tools set for a time": "arrives",
         "Reminders": "arrives",
+        "Scheduled tasks": "arrives",
+        "Tasks that repeat within the day": "held",
         "To-do nudges": "arrives",
         "Background run results": "arrives",
         "Mail alerts": "arrives",
@@ -61,6 +63,8 @@ def test_what_is_turned_off_is_shown_as_off(tmp_path: Path) -> None:
     # Assert
     assert [name for name, fate in found.items() if fate != "off"] == [
         "Reminders",
+        "Scheduled tasks",
+        "Tasks that repeat within the day",
         "To-do nudges",
         "Background run results",
     ]

@@ -1,9 +1,9 @@
 # Events and email
 
 Groot can add, move and cancel events on your calendars and send email, through
-Google's own Calendar and Gmail MCP servers. Every one is a proposal: shown in
-full, and run exactly as shown only after you confirm it. Both are off until you
-turn them on.
+Google's own Calendar and Gmail MCP servers. What you ask for and can be undone it does;
+email, cancelling, and whatever you didn't ask for it shows you in full first, and runs exactly as
+shown once you confirm it ([when Groot asks](approvals.md)). Both are off until you turn them on.
 
 ## Turn it on
 
@@ -26,21 +26,22 @@ turn them on.
 
 ```
 $ groot ask "move my 1:1 with Ariel to Friday at 3"
-Proposed moving "1:1 Ariel" to Friday 3 to 3:30. It runs once you confirm.
+Moved: "1:1 Ariel" is Friday 15:00 to 15:30 now, and Ariel has the update.
 
-Proposed action 7c1e…: rules__update_event (reversible_write)
-  calendar: you@gmail.com
-  current_start: 2026-12-24T15:00:00
-  current_title: 1:1 Ariel
-  event_id: 5k2…
-  start: 2026-12-25T15:00:00
+$ groot ask "tell Ariel the deck comes Friday"
+Here's the email to Ariel. It goes once you confirm.
+
+Proposed action 7c1e…: rules__send_email (irreversible_write)
+  to: ariel@example.com
+  subject: The deck
+  body: Hi Ariel, the deck comes on Friday.
 ```
 
 - **New events** go on the first calendar in `GROOT_GOOGLE_CALENDAR_ID`. Guests
   you name get Google's invitation; an event only you are on sends nothing.
 - **Moving, renaming and cancelling** work only on events from your calendars,
-  using the id and calendar Groot read them with. The proposal shows the event's
-  title and start as they are now; if they no longer match when you confirm,
+  using the id and calendar Groot read them with. The change carries the event's
+  title and start as they are now; if they no longer match when it runs,
   nothing is changed. Guests are told about the change.
 - **Email** is plain text from the **assistant account's** address, to plain
   addresses only, at most 20 recipients. Nothing is attached and no signature
@@ -49,12 +50,15 @@ Proposed action 7c1e…: rules__update_event (reversible_write)
   the proposal names, never to everybody by itself. If that message's subject isn't the
   one you were shown, nothing is sent.
 
-| Tool | Level | Can be undone |
-| --- | --- | --- |
-| `create_event` | `reversible_write` | Cancel it |
-| `update_event` | `reversible_write` | Change it back |
-| `delete_event` | `irreversible_write` | No: guests are told |
-| `send_email` | `irreversible_write` | No |
+| Tool | Level | Can be undone | When you ask for it |
+| --- | --- | --- | --- |
+| `create_event` | `reversible_write` | Cancel it | Done |
+| `update_event` | `reversible_write` | Change it back | Done |
+| `delete_event` | `irreversible_write` | No: guests are told | Shown first |
+| `send_email` | `irreversible_write` | No | Shown first |
+
+Somebody you write to often? Choose **Always Allow…** on a mail to them, and the next ones go without a
+card. Mail to anybody else still waits ([what you always allow](approvals.md#what-you-always-allow)).
 
 ## Things to know
 

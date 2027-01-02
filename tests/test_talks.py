@@ -428,3 +428,22 @@ async def test_with_one_device_all_is_known_from_the_start(
 
     # Assert
     assert "kitchen" in pi.provider.systems[-1]
+
+
+async def test_what_may_order_something_is_the_same_on_the_next_device(
+    settings: Settings, tmp_path: Path
+) -> None:
+    # Arrange
+    async with places(settings, tmp_path, mac=[text_turn("Hi.")], pi=[text_turn("Yes.")]) as both:
+        mac, pi = both
+        event = UserMessage(text="send it to Sam", client="voice", asks_only=True)
+        await mac.handler.handle(event)
+        await until(lambda: mac.version == pi.version)
+
+        # Act
+        await pi.ask("what did I say?")
+
+        # Assert
+        talk = pi.handler.conversations.take(datetime.now(IST))
+        assert talk is not None
+        assert talk.state.orders() == ([], ["what did I say?"])

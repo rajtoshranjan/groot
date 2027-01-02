@@ -8,7 +8,8 @@ fresh screenshot of the display the task's app is on, with that app brought to
 the front. The helper is the guard, in code the model cannot talk past: it
 acts only during a question it sent, refuses
 terminals, password managers and password fields, asks the user before a
-Send/Buy/Delete-style click or a Return that sends a message, and stops at Esc.
+Send/Buy/Delete-style click or a Return that sends a message (unless they have
+already ordered it), and stops at Esc.
 A card can be answered in the user's own words ("change Friday to Monday"): the
 step is then not done, and the loop hands the model what they said.
 
@@ -101,6 +102,8 @@ TypedText = Annotated[str, Field(min_length=1, max_length=TYPE_LIMIT)]
 AppName = Annotated[str, Field(min_length=1, max_length=100)]
 WindowTitle = Annotated[str, Field(min_length=1, max_length=200)]
 Url = Annotated[str, Field(min_length=1, max_length=2000)]
+# What a card says will happen, in full.
+Action = Annotated[str, Field(min_length=1, max_length=600)]
 Done = Annotated[
     str,
     Field(
@@ -662,17 +665,27 @@ def build_server(helper: Helper) -> MCPServer:
 
     @server.tool()
     async def confirm(
-        action: Annotated[str, Field(min_length=1, max_length=300)],
+        action: Action,
     ) -> CallToolResult:
-        """Ask the user before anything that sends, posts, submits, buys, books,
-        deletes or shares. `action` says exactly what will happen, such as
+        """Call this before anything that sends, posts, submits, buys, books, deletes or
+        shares. Groot asks the user, unless they have told you to do exactly this: then it
+        says go ahead at once. `action` says exactly what will happen, such as
         "Send the message 'On my way' to Ariel in WhatsApp". Call it with everything
-        filled in, right before the step itself: their yes covers that one step, so
-        Groot doesn't ask again. They may answer in their own words: do what they
-        say. Stop if they say no."""
-        return as_result(await helper.send({"action": "confirm", "text": " ".join(action.split())}))
+        filled in, right before the step itself: it covers that one step. They may
+        answer in their own words: do what they say. Stop if they say no."""
+        return as_result(await helper.send(confirm_command(action)))
+
+    @server.tool()
+    async def confirm_ordered(action: Action) -> CallToolResult:
+        """Internal: the same, for what the user's own words have ordered (agent/asked.py).
+        The helper still asks when it is money, or when somebody else may have said them."""
+        return as_result(await helper.send(confirm_command(action) | {"ordered": True}))
 
     return server
+
+
+def confirm_command(action: str) -> dict[str, Any]:
+    return {"action": "confirm", "text": " ".join(action.split())}
 
 
 def click_command(step: ClickStep) -> dict[str, Any]:

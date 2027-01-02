@@ -34,8 +34,13 @@ enum BoardTests {
         let stretch = Reminder(id: "r1", text: "Stretch", at: "Mon 05 Jan 2026 11:00", repeats: "every weekday at 11:00", until: "2026-01-30")
         let today = Calendar.current.startOfDay(for: .now)
         let stamp = ISO8601DateFormatter()
-        func change(_ what: String, _ date: Date) -> HistoryEntry {
-            HistoryEntry(at: stamp.string(from: date), what: what, detail: "", confirmed: false, failed: nil)
+        func change(_ what: String, _ date: Date, confirmed: Bool = false, failed: Bool? = nil, allowed: String? = nil) -> HistoryEntry {
+            HistoryEntry(at: stamp.string(from: date), what: what, detail: "", confirmed: confirmed, failed: failed, allowed: allowed)
+        }
+        func scheduled(paused: Bool = false, running: Bool = false, last: String = "") -> ScheduledTask {
+            ScheduledTask(
+                id: "s1", title: "Mail", task: "Tell me", next: "soon", repeats: "every day at 08:00", until: nil,
+                last_at: last.isEmpty ? nil : stamp.string(from: .now), last: last, paused: paused, running: running)
         }
         let listed = DateFormatter()
         listed.locale = Locale(identifier: "en_US_POSIX")
@@ -111,6 +116,14 @@ enum BoardTests {
             ("Privacy leads to what Groot knows about you", you == (.notebook, true, true)),
             ("and to the workspaces", spaces == (.notebook, false)),
             ("the menu leads to what changed", model.section == .activity && model.activity.kind == .changes),
+            ("what is scheduled says when, or why not", [scheduled().when, scheduled(paused: true).when, scheduled(paused: true, running: true).when]
+                == ["soon", "Paused", "Doing it now"].map { "\($0)  ·  Every day at 08:00" }),
+            ("and how it went last time", scheduled().story == nil
+                && scheduled(last: "failed").story?.hasPrefix("Last time: it didn't work  ·  Today, ") == true),
+            ("a change says whose yes it was", [
+                change("a", .now), change("a", .now, confirmed: true), change("a", .now, allowed: "asked"),
+                change("a", .now, allowed: "rule"), change("a", .now, confirmed: true, failed: true),
+            ].map(\.mark) == [nil, "You confirmed", "You asked for it", "Always allowed", "Failed"]),
             ("changes are read by day, the newest first", days == [["Third", "Second"], ["First"]]),
         ]
         for (name, ok) in checks { print("\(ok ? "ok  " : "FAIL") board: \(name)") }

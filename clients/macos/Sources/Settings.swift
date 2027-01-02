@@ -110,6 +110,8 @@ private struct Setting: Identifiable, Decodable {
 
     /// Settings whose own name says too little.
     private static let titles = [
+        "act_when_asked": "Do what I ask without asking again",
+        "action_ttl_minutes": "Minutes a change waits for your yes",
         "notify_channel": "Notification channels",
         "journal_days": "Days past conversations are kept",
         "trace_enabled": "Keep the timeline",
@@ -163,6 +165,7 @@ private struct Section: Identifiable {
         Section(title: DevicesPane.title, symbol: "laptopcomputer.and.iphone", about: DevicesPane.about),
         Section(title: "Voice", symbol: "waveform", about: "How Groot listens and speaks."),
         Section(title: MCPPane.title, symbol: "puzzlepiece.extension", about: MCPPane.about),
+        Section(title: ApprovalsPane.title, symbol: "checkmark.shield", about: ApprovalsPane.about),
         Section(title: PrivacyPane.title, symbol: "hand.raised", about: PrivacyPane.about),
         Section(title: "Advanced", symbol: "slider.horizontal.3", about: "Connections, limits and folders. Most people never change these."),
     ]
@@ -1026,6 +1029,7 @@ private struct StatusBar: View {
 private struct SettingsView: View {
     @ObservedObject var preferences: Preferences
     @ObservedObject var servers: MCPModel
+    @ObservedObject var approvals: ApprovalsModel
     @ObservedObject var privacy: PrivacyModel
     @ObservedObject var devices: DevicesModel
     let openBoard: (BoardPlace) -> Void
@@ -1084,6 +1088,9 @@ private struct SettingsView: View {
                 }
                 if group == MCPPane.title {
                     MCPPane(model: servers, shared: catalog.shared).disabled(!catalog.service_here)
+                } else if group == ApprovalsPane.title {
+                    settings(catalog)
+                    ApprovalsPane(model: approvals)
                 } else if group == PrivacyPane.title {
                     settings(catalog)
                     PrivacyPane(model: privacy, openBoard: openBoard)
@@ -1246,6 +1253,8 @@ private struct SettingsView: View {
             StatusBar(busy: preferences.busy, failed: preferences.failed, message: preferences.message)
         } else if group == MCPPane.title {
             StatusBar(busy: servers.busy || servers.testing != nil, failed: servers.failed, message: servers.message)
+        } else if group == ApprovalsPane.title, !approvals.message.isEmpty, !preferences.busy {
+            StatusBar(busy: approvals.busy, failed: approvals.failed, message: approvals.message)
         } else if group == PrivacyPane.title, !privacy.message.isEmpty, !preferences.busy {
             StatusBar(busy: privacy.busy, failed: privacy.failed, message: privacy.message)
         } else if group == DevicesPane.title, !devices.message.isEmpty, !preferences.busy {
@@ -1262,6 +1271,7 @@ final class SettingsWindow {
     private let window: NSWindow
     private let preferences: Preferences
     private let servers: MCPModel
+    private let approvals = ApprovalsModel()
     private let privacy = PrivacyModel()
     private let devices = DevicesModel()
 
@@ -1271,7 +1281,7 @@ final class SettingsWindow {
         servers = MCPModel { await apply("service", "mcp_servers") }
         window = NSWindow(contentViewController: NSHostingController(
             rootView: SettingsView(
-                preferences: preferences, servers: servers, privacy: privacy, devices: devices, openBoard: openBoard)))
+                preferences: preferences, servers: servers, approvals: approvals, privacy: privacy, devices: devices, openBoard: openBoard)))
         window.title = "Groot Settings"
         // The sidebar runs up under the window's buttons.
         window.styleMask.insert(.fullSizeContentView)

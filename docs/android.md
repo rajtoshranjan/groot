@@ -12,12 +12,13 @@ conversation.
 
 | | |
 | --- | --- |
-| **Ask** | Type at the foot of the board, or press the microphone. The answer comes back in the same panel; ask something else meanwhile, or stop it. |
-| **Say yes** | A write that waits for you is shown in full, with **Run**, **Reject** and **Later**, wherever it was asked for. |
+| **Ask** | Type at the foot of the board, or press the microphone. Add files and pictures with the paperclip ([which](attachments.md)). The answer comes back in the same panel; ask something else meanwhile, or stop it. |
+| **Say yes** | A write that waits for you is shown in full, with **Run**, **Reject**, **Later** and [**Always Allow…**](approvals.md#what-you-always-allow), wherever it was asked for. |
 | **The board** | The cards Groot draws, and beside them Today, Notebook, Tools and Activity, with all that you can do there on the Mac. |
 | **Settings** | The same pages, sign-ins with Google and ChatGPT included. What only a computer does isn't listed. |
 | **Reminders** | They ring as notifications at their time, also when the app is closed: Android's own alarm wakes it. |
-| **From anywhere** | Choose Groot as the phone's digital assistant (**Settings → Voice → Choose the Assistant**), share a text to it, add its tile to the quick settings, or its widget to the home screen. |
+| **Scheduled tasks** | Listed in Today: do one now, pause or cancel it. A computer does them at their time ([why](scheduled-tasks.md#what-it-needs)). |
+| **From anywhere** | Choose Groot as the phone's digital assistant (**Settings → Voice → Choose the Assistant**), share a text, files or pictures to it, add its tile to the quick settings, or its widget to the home screen. |
 | **Away from the app** | A question you asked goes on, and its answer comes as a notification. **Stay connected**, in Settings → Devices, keeps Groot running for changes and notifications from your other devices. It uses more battery and Android shows a notification for it. |
 
 Your voice is recognized on the phone itself where Android can do that. For a language the phone

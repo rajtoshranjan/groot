@@ -76,6 +76,22 @@ def next_occurrence(repeat: Repeat, first: datetime, after: datetime, tz: ZoneIn
     raise ToolError("no next occurrence found")  # unreachable: every rule has a day a week
 
 
+def next_in_series(
+    repeat: str | None,
+    between: str | None,
+    first: datetime,
+    until: date | None,
+    after: datetime,
+    tz: ZoneInfo,
+) -> datetime | None:
+    """When something that may repeat is next due, or None when it doesn't or its series is
+    over. Each is as it was kept."""
+    if not repeat:
+        return None
+    moment = next_occurrence(parse_repeat(repeat, between), first, after, tz)
+    return None if until and moment.astimezone(tz).date() > until else moment
+
+
 def describe_repeat(repeat: Repeat, first: datetime, tz: ZoneInfo) -> str:
     at = f"{first.astimezone(tz):%H:%M}"
     match repeat.kind:

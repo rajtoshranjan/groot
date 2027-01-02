@@ -21,6 +21,8 @@ from pydantic_settings import (
     SettingsConfigDict,
 )
 
+from groot.machine import on_android
+
 # Where `config/` and `.env` are. The app on a phone has its code packed away, and says where.
 REPO_ROOT = Path(os.environ.get("GROOT_ROOT") or Path(__file__).resolve().parents[2])
 
@@ -453,8 +455,20 @@ class Settings(BaseSettings):
         False, group="Holds", help="Propose holds on the assistant's calendar (sign in again)."
     )
     holds_calendar_id: str = setting("primary", group="Holds", help="Calendar holds go on.")
+
+    # Changes others can see. What nobody asked for always waits for a yes; so does what
+    # can't be undone, unless a rule of the user's allows it (docs/approvals.md).
+    act_when_asked: bool = setting(
+        True,
+        group="Approvals",
+        help="Do what you tell Groot to without asking you once more. What can't be undone "
+        "still waits for your yes, unless you always allow it. Off: every change waits.",
+    )
     action_ttl_minutes: int = setting(
-        30, group="Holds", help="Minutes a proposed write waits for your OK.", ge=1
+        30,
+        group="Approvals",
+        help="After that it is gone, and Groot has to propose it again.",
+        ge=1,
     )
 
     # Timers, briefings and alerts. Turn on for the always-on box.
@@ -1005,6 +1019,26 @@ class Settings(BaseSettings):
     def toolbox_path(self) -> Path:
         """The tools Groot made for itself (owner-only)."""
         return self.data_dir / "toolbox.db"
+
+    @property
+    def runs_on_timers(self) -> bool:
+        """Whether what the user sets for a time is done, and they can hear of it. With other
+        devices, any of them may show what a timer has to say. A phone by itself sleeps too
+        much to look after timers."""
+        several = self.shared_settings_path.exists()
+        return self.scheduler_enabled and (
+            several or (bool(self.notify_destinations) and not on_android())
+        )
+
+    @property
+    def schedules_path(self) -> Path:
+        """What the user asked Groot to do later."""
+        return self.data_dir / "schedules.db"
+
+    @property
+    def approvals_path(self) -> Path:
+        """What the user approved for good, and what ran without a click."""
+        return self.data_dir / "approvals.db"
 
     @property
     def skills_path(self) -> Path:

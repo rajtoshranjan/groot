@@ -76,6 +76,34 @@ print(json.dumps({
     assert "no action 'nothing'" in str(said["refused"])
 
 
+def test_the_apps_copies_go_with_a_question(phone: dict[str, str], tmp_path: Path) -> None:
+    # Arrange
+    notes, empty = tmp_path / "notes.txt", tmp_path / "empty.txt"
+    notes.write_text("Buy milk")
+    empty.touch()
+    script = f"""
+import json, groot_android as groot
+from groot import client
+groot.start("Asia/Kolkata")
+client.ask = lambda settings, event: event
+sent = json.loads(groot.ask(json.dumps({{"text": "", "files": [{str(notes)!r}]}})))
+plain = json.loads(groot.ask('{{"text": "Hello", "files": []}}'))
+try:
+    groot.ask(json.dumps({{"text": "", "files": [{str(empty)!r}]}}))
+except Exception as exc:
+    refused = str(exc)
+print(json.dumps({{"sent": sent["attachments"], "plain": sorted(plain), "refused": refused}}))
+"""
+
+    # Act
+    said = in_the_app(phone, script)
+
+    # Assert
+    assert said["sent"] == [{"name": "notes.txt", "data": "QnV5IG1pbGs="}]
+    assert said["plain"] == ["client", "device", "text"]
+    assert said["refused"] == "empty.txt is empty"
+
+
 def test_a_service_that_cannot_start_says_why_and_leaves_the_settings(
     phone: dict[str, str],
 ) -> None:

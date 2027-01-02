@@ -84,6 +84,8 @@ class Setting(sent: JSONObject) {
     private companion object {
         /** Settings whose own name says too little. */
         val TITLES = mapOf(
+            "act_when_asked" to "Do what I ask without asking again",
+            "action_ttl_minutes" to "Minutes a change waits for your yes",
             "notify_channel" to "Notification channels",
             "journal_days" to "Days past conversations are kept",
             "trace_enabled" to "Keep the timeline",
@@ -157,6 +159,7 @@ class Section(val title: String, val icon: ImageVector, val about: String) {
         const val DEVICES = "Devices"
         const val VOICE = "Voice"
         const val SERVERS = "MCP Servers"
+        const val APPROVALS = "Approvals"
         const val PRIVACY = "Privacy"
 
         val known = listOf(
@@ -170,13 +173,14 @@ class Section(val title: String, val icon: ImageVector, val about: String) {
             Section(DEVICES, Icons.devices, "Your other machines with Groot on them, and how they reach each other."),
             Section(VOICE, Icons.voice, "How Groot listens and speaks."),
             Section(SERVERS, Icons.server, "Every server Groot uses: its own, and the ones you add."),
+            Section(APPROVALS, Icons.approvals, "What Groot does without asking you first."),
             Section(PRIVACY, Icons.privacy, "What Groot keeps about you, for how long, and deleting it."),
             Section("Advanced", Icons.advanced, "Connections, limits and folders. Most people never change these."),
         )
 
         /** With the pages this phone fills itself, whatever the service lists. */
         fun all(catalog: Catalog): List<Section> {
-            val groups = (listOf(GENERAL, DEVICES, VOICE, SERVERS, PRIVACY) + catalog.settings.map { it.group }).distinct()
+            val groups = (listOf(GENERAL, DEVICES, VOICE, SERVERS, APPROVALS, PRIVACY) + catalog.settings.map { it.group }).distinct()
             return known.filter { it.title in groups } +
                 groups.filter { group -> known.none { it.title == group } }.map { Section(it, Icons.group, "") }
         }
@@ -234,6 +238,7 @@ class SettingsModel(private val app: GrootApp) {
 
     val signIn = BrowserSignIn()
     val devices = DevicesModel(app)
+    val approvals = ApprovalsModel(app)
     val privacy = PrivacyModel()
     val servers = ServersModel(app)
 

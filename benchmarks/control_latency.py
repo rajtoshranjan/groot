@@ -90,11 +90,16 @@ class Session(LLMSession):
     def __init__(self, provider: "Model") -> None:
         self._provider = provider
 
-    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
+    def add_user_text(
+        self, text: str, image: ImageInput | None = None, files: Sequence[ImageInput] = ()
+    ) -> None:
         pass
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         self._provider.outcomes.extend(outcomes)
+
+    def adopt(self, turn: ModelTurn) -> None:
+        pass
 
     async def complete(self, on_text: object = None) -> ModelTurn:
         self._provider.rounds += 1

@@ -4,7 +4,7 @@ without ever reaching Discord."""
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
@@ -51,9 +51,13 @@ class FakeDiscord:
     replies: list[dict[str, Any]] = field(default_factory=list)
     commands: list[dict[str, Any]] = field(default_factory=list)
     typing: int = 0
+    # How many files of its messages were fetched.
+    fetched: int = 0
     intents: int = 0
     after: str | None = None
     _next_id: int = 1000
+    _address: str = ""
+    _uploads: dict[str, bytes] = field(default_factory=dict)
     _socket: web.WebSocketResponse | None = None
     _sequence: int = 0
     _changed: asyncio.Condition = field(default_factory=asyncio.Condition)
@@ -77,7 +81,10 @@ class FakeDiscord:
         *,
         answers: dict[str, Any] | None = None,
         kind: str = "",
+        files: Mapping[str, bytes] | None = None,
+        size: int | None = None,
     ) -> dict[str, Any]:
+        """One in the chat, with `files` that are `size` bytes, if Discord says so."""
         self._next_id += 1
         found: dict[str, Any] = {
             # Newer than any id made from today's clock.
@@ -91,7 +98,10 @@ class FakeDiscord:
             "mention_everyone": False,
             "mentions": [],
             "mention_roles": [],
-            "attachments": [],
+            "attachments": [
+                self._attached(number, name, data, size)
+                for number, (name, data) in enumerate((files or {}).items())
+            ],
             "embeds": [],
             "pinned": False,
             "type": 0,
@@ -104,6 +114,17 @@ class FakeDiscord:
         if kind == "server":
             found["guild_id"] = "5"
         return found
+
+    def _attached(self, number: int, name: str, data: bytes, size: int | None) -> dict[str, Any]:
+        self._uploads[str(number)] = data
+        address = f"{self._address}/uploads/{number}"
+        return {
+            "id": str(900 + number),
+            "filename": name,
+            "size": len(data) if size is None else size,
+            "url": address,
+            "proxy_url": address,
+        }
 
     async def dispatch(self, event: str, data: dict[str, Any]) -> None:
         assert self._socket is not None
@@ -231,6 +252,10 @@ class FakeDiscord:
         await self._note()
         return answer({"interaction": {"id": "1", "type": 3}})
 
+    async def _upload(self, request: web.Request) -> web.Response:
+        self.fetched += 1
+        return web.Response(body=self._uploads[request.match_info["number"]])
+
     async def _gateway(self, request: web.Request) -> web.WebSocketResponse:
         socket = web.WebSocketResponse()
         await socket.prepare(request)
@@ -272,6 +297,7 @@ class FakeDiscord:
         app.add_routes(
             [
                 web.get("/", self._gateway),
+                web.get("/uploads/{number}", self._upload),
                 web.get(f"{api}/users/@me", self._me),
                 web.get(f"{api}/oauth2/applications/@me", self._application),
                 web.put(f"{api}/applications/{BOT}/commands", self._sync),
@@ -287,7 +313,8 @@ class FakeDiscord:
         site = web.TCPSite(runner, "127.0.0.1", 0)
         await site.start()
         host, port = runner.addresses[0][:2]
-        monkeypatch.setattr("discord.http.Route.BASE", f"http://{host}:{port}{api}")
+        self._address = f"http://{host}:{port}"
+        monkeypatch.setattr("discord.http.Route.BASE", f"{self._address}{api}")
         monkeypatch.setattr(
             "discord.gateway.DiscordWebSocket.DEFAULT_GATEWAY", yarl.URL(f"ws://{host}:{port}/")
         )

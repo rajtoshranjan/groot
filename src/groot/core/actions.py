@@ -1,7 +1,8 @@
 """Confirming or rejecting a proposed write, or a web address the model put together.
 
 A confirmed action runs exactly as stored: the model is not asked again, so
-what you saw is what runs.
+what you saw is what runs. One the user said yes to beforehand, by a rule or in the words
+they asked with, goes the same way (`carry_out`): only the click is missing.
 
 It can be answered on any of the user's devices. The one that proposed it decides: it
 takes the first answer and runs it, so nothing that reaches other people can run twice.
@@ -9,13 +10,16 @@ While that one is away nobody can tell whether it did, so the old one can't be c
 the same is offered anew, and the user is told to check.
 """
 
+import asyncio
 import contextlib
+import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import TypeAlias
 
+from groot.agent.approvals import CarriedOut
 from groot.agent.code_run import HANDS_ON
 from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.core.devices import Devices
@@ -23,8 +27,11 @@ from groot.domain.devices import Device, Message
 from groot.domain.permissions import PermissionLevel
 from groot.errors import DeviceError, GrootError, ToolError
 from groot.storage.actions import ActionStatus, ActionStore, PendingAction
+from groot.storage.approvals import ApprovalStore
 from groot.storage.trace import NO_TRACE, Trace
 from groot.tools.hub import RegisteredTool, ToolHub
+
+log = logging.getLogger(__name__)
 
 DECIDE = "decide"
 # How long another device may take to run what the user said yes to. Once a page is open,
@@ -33,6 +40,8 @@ DECIDE_SECONDS = 150.0
 OPEN_SECONDS = 1800.0
 # The only internal tools the agent loop proposes.
 SAVES = (SAVE_TOOL, SAVE_TOOL_WITH_ACCESS)
+# How long a change waits that was proposed while nobody was there to see it.
+TTL_BY_ITSELF = timedelta(hours=24)
 
 
 class ActionError(GrootError):
@@ -76,21 +85,26 @@ class ActionExecutor:
         trace: Trace = NO_TRACE,
         then: Mapping[str, Follow] | None = None,
         devices: Devices | None = None,
+        approvals: ApprovalStore | None = None,
     ) -> None:
-        """`then`: by tool, what to do once it ran, such as a new tool's first run."""
+        """`then`: by tool, what to do once it ran, such as a new tool's first run.
+        `approvals` notes what ran without a click."""
         self._hub = hub
         self._store = store
         self._ttl = ttl
         self._trace = trace
         self._then = then or {}
         self._devices = devices
+        self._approvals = approvals
+        # Changes that run without a click, each until it ended.
+        self._carrying: set[asyncio.Task[CarriedOut | None]] = set()
         if devices is not None:
             devices.answers[DECIDE] = self._answer
 
     def pending(self, now: datetime) -> list[PendingAction]:
         live = []
         for action in self._store.pending():
-            if now - action.created_at > self._ttl:
+            if self._is_over(action, now):
                 self._store.decide(action.id, ActionStatus.EXPIRED, now)
             else:
                 live.append(action)
@@ -139,6 +153,31 @@ class ActionExecutor:
             expected=ActionStatus.EXECUTING,
             elapsed=(time.monotonic() - started) * 1000,
         )
+
+    async def carry_out(self, action: PendingAction, why: str, now: datetime) -> CarriedOut | None:
+        """Runs what the agent loop just proposed, which the user has already said yes to:
+        `why` is `ASKED`, or the id of their rule. None when it can't run now, and waits.
+
+        Once begun it goes on to its end, also when the user stops the question: how it
+        went is then in Activity, and not left open."""
+        task = asyncio.create_task(self._carry_out(action, why, now))
+        self._carrying.add(task)
+        task.add_done_callback(self._carrying.discard)
+        return await asyncio.shield(task)
+
+    async def _carry_out(self, action: PendingAction, why: str, now: datetime) -> CarriedOut | None:
+        try:
+            result = await self.confirm(action.id, now)
+        except ActionError as exc:
+            log.warning("action %s waits for the user (%s)", action.id, exc)
+            return None
+        if self._approvals is not None:
+            self._approvals.note(action.id, why, now)
+        return CarriedOut(result.output, failed=result.status is not ActionStatus.EXECUTED)
+
+    async def close(self) -> None:
+        """Lets what has begun come to its end."""
+        await asyncio.gather(*self._carrying, return_exceptions=True)
 
     async def reject(self, action_id: str, now: datetime) -> ActionResult:
         action = self._pending_action(action_id, now)
@@ -226,13 +265,17 @@ class ActionExecutor:
         name = next((d.name for d in others if d.here == action.device), "the device it is from")
         return f"“{name}”"
 
+    def _is_over(self, action: PendingAction, now: datetime) -> bool:
+        lasts = max(self._ttl, TTL_BY_ITSELF) if action.by_itself else self._ttl
+        return now - action.created_at > lasts
+
     def _pending_action(self, action_id: str, now: datetime) -> PendingAction:
         action = self._store.get(action_id)
         if action is None:
             raise ActionError(f"no action {action_id!r}")
         if action.status is not ActionStatus.PENDING:
             raise ActionError(f"action {action_id} is already {action.status.value}")
-        if now - action.created_at > self._ttl:
+        if self._is_over(action, now):
             self._store.decide(action_id, ActionStatus.EXPIRED, now)
             raise ActionError(f"action {action_id} expired; ask again")
         return action

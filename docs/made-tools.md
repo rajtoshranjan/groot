@@ -69,6 +69,9 @@ What a tool is given to look up (a city, a currency) goes to its website in the 
 - "Tell me when the rate passes 90" looks regularly and writes only when it happens.
 - "Tell me when that page changes" compares each look with the last.
 
+For something that takes judging or doing rather than a script, have Groot do it at that time: a
+[scheduled task](scheduled-tasks.md).
+
 They need `GROOT_SCHEDULER_ENABLED` and a notification channel. They run at most every 15
 minutes. "Tell me when" is silent in your quiet hours and sends at most 6 messages a day.
 A tool on a timer can only read. After three failures in a row it stops and tells you once.

@@ -106,7 +106,7 @@ class PrivacyModel {
 
 /** Where on the board one kind is looked through and taken away one by one. */
 private val PLACES = mapOf(
-    "memory" to BoardPlace.ABOUT_YOU, "todos" to BoardPlace.TODAY, "reminders" to BoardPlace.TODAY,
+    "memory" to BoardPlace.ABOUT_YOU, "todos" to BoardPlace.TODAY, "reminders" to BoardPlace.TODAY, "schedules" to BoardPlace.TODAY,
     "made_tools" to BoardPlace.TOOLS, "skills" to BoardPlace.TOOLS, "workspace" to BoardPlace.NOTEBOOK, "replaced" to BoardPlace.REPLACED,
 )
 

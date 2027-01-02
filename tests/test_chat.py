@@ -18,6 +18,7 @@ from groot.core.events import UserMessage
 from groot.core.finished import Finished
 from groot.core.handler import EventHandler
 from groot.core.tasks import TaskBoard
+from groot.domain.attachments import WITHOUT_WORDS, Attachment
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ChatError, LLMError
 from groot.llm.base import ModelTurn, StandIn
@@ -180,6 +181,34 @@ async def test_the_model_knows_that_the_user_is_not_at_the_mac(settings: Setting
     assert "Away:" in from_the_chat
     assert "you cannot act on it from this client" in from_the_chat
     assert "Away:" not in rig.last_turn
+
+
+async def test_a_file_is_answered_without_a_word(settings: Settings) -> None:
+    # Arrange
+    async with rigged(settings, [text_turn("A shopping list.")]) as rig:
+        # Act
+        await rig.chat.heard("", files=[Attachment.of("list.txt", b"eggs, milk")])
+
+    # Assert
+    assert rig.room.said == ["A shopping list."]
+    assert WITHOUT_WORDS in rig.last_turn
+    assert "eggs, milk" in rig.last_turn
+
+
+async def test_a_file_sent_with_stop_is_a_question(settings: Settings) -> None:
+    # Arrange
+    slow = Slow(text_turn("The long thing."))
+    async with rigged(settings, [slow, text_turn("A stop sign.")]) as rig:
+        before = asyncio.create_task(rig.chat.heard("Work out the long thing"))
+        await slow.begun()
+
+        # Act
+        await rig.chat.heard("stop", files=[Attachment.of("sign.txt", b"STOP")])
+        slow.let_go()
+        await before
+
+    # Assert
+    assert "A stop sign." in rig.room.said
 
 
 async def test_what_was_said_at_the_mac_can_be_followed_up_in_the_chat(

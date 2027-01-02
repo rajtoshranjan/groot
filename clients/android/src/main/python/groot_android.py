@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from groot.config import Settings
@@ -169,12 +170,15 @@ def call_off(arguments: str) -> None:
 
 
 def ask(event: str) -> str:
-    """Sends a question, a JSON object, and returns the whole result once it is answered."""
+    """Sends a question, a JSON object, and returns the whole result once it is answered.
+    Its `files` are where the app's copies of what goes with it are."""
     from groot import client
 
     _ready()
     settings = Settings()
     asked = json.loads(event) | {"client": "android", "device": client.device_id(settings)}
+    if files := asked.pop("files", None):
+        asked["attachments"] = client.read_files([Path(file) for file in files])
     return json.dumps(client.ask(settings, asked))
 
 

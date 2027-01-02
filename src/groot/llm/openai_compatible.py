@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 import httpx2
 
@@ -20,6 +20,8 @@ from groot.config import Effort, Settings
 from groot.errors import LLMError
 from groot.llm.base import (
     NO_WORDS,
+    PICTURE_REMOVED,
+    PICTURES_KEPT,
     SCREENSHOT_LIMIT,
     SCREENSHOT_REMOVED,
     SCREENSHOTS_KEPT,
@@ -52,6 +54,9 @@ if TYPE_CHECKING:
         ChatCompletionToolMessageParam,
     )
     from openai.types.shared_params import ResponseFormatJSONSchema
+
+    # The content list that holds an image, and its index there.
+    _Image: TypeAlias = tuple[list[ChatCompletionContentPartParam], int]
 
 SERVICE = "the OpenAI-compatible server"
 CREDENTIALS_HINT = "check GROOT_COMPAT_API_KEY"
@@ -185,23 +190,30 @@ class OpenAICompatibleSession(LLMSession):
         self._messages: list[ChatCompletionMessageParam] = [{"role": "system", "content": system}]
         # Every image still in the transcript (the user's window, the screen after
         # a step), oldest first, as the content list holding it and its index there.
-        self._images: list[tuple[list[ChatCompletionContentPartParam], int]] = []
+        self._images: list[_Image] = []
+        # The same for the pictures the user sent.
+        self._files: list[_Image] = []
         # Tool results, oldest first; the last `_fresh_tools` answer the latest step.
         self._tool_messages: list[ChatCompletionToolMessageParam] = []
         self._fresh_tools = 0
 
-    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
+    def add_user_text(
+        self, text: str, image: ImageInput | None = None, files: Sequence[ImageInput] = ()
+    ) -> None:
         self._fresh_tools = 0
-        if image is None:
+        shown = [*files, *([image] if image else [])]
+        if not shown:
             self._messages.append({"role": "user", "content": text})
             return
         # OCP forwards image_url parts to Claude as image blocks.
-        parts: list[ChatCompletionContentPartParam] = [
-            {"type": "text", "text": text},
-            {"type": "image_url", "image_url": {"url": image.data_url}},
-        ]
+        parts: list[ChatCompletionContentPartParam] = [{"type": "text", "text": text}]
+        for one in shown:
+            parts.append({"type": "image_url", "image_url": {"url": one.data_url}})
         self._messages.append({"role": "user", "content": parts})
-        self._images.append((parts, 1))
+        # They follow the text, the screen last.
+        self._files += [(parts, 1 + n) for n in range(len(files))]
+        if image is not None:
+            self._images.append((parts, len(shown)))
         self._drop_old_images()
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
@@ -232,29 +244,22 @@ class OpenAICompatibleSession(LLMSession):
         serves each request everything the one before it sent. Images are
         counted one by one: a turn of several steps brings several."""
         if len(self._images) > SCREENSHOT_LIMIT:
-            self._remove_images(len(self._images) - SCREENSHOTS_KEPT)
-
-    def _remove_images(self, count: int) -> int:
-        """Turn the oldest `count` images into a note; returns the characters saved."""
-        saved = 0
-        for parts, index in self._images[:count]:
-            note: ChatCompletionContentPartParam = {"type": "text", "text": SCREENSHOT_REMOVED}
-            saved += _chars(parts[index]) - _chars(note)
-            parts[index] = note
-        del self._images[:count]
-        return saved
+            _remove(self._images, len(self._images) - SCREENSHOTS_KEPT)
+        if len(self._files) > PICTURES_KEPT:
+            _remove(self._files, len(self._files) - PICTURES_KEPT, PICTURE_REMOVED)
 
     def _fit(self) -> None:
         """Bring the request under the server's limit, which a few large
         screenshots can pass well before the image limit: old images first (in
-        one batch, then down to the newest), then old tool results, oldest first.
-        The question being answered and its latest step are never cut."""
+        one batch, then down to the newest), then old tool results, oldest first,
+        then the pictures the user sent. The question being answered and its latest
+        step are never cut."""
         limit = self._provider.settings.compat_max_request_chars
         size = _chars(self._messages) + _chars(self._tools)
         if size > limit and len(self._images) > SCREENSHOTS_KEPT:
-            size -= self._remove_images(len(self._images) - SCREENSHOTS_KEPT)
+            size -= _remove(self._images, len(self._images) - SCREENSHOTS_KEPT)
         while size > limit and len(self._images) > 1:
-            size -= self._remove_images(1)
+            size -= _remove(self._images, 1)
         old = self._tool_messages[: len(self._tool_messages) - self._fresh_tools]
         for message in old:
             if size <= limit:
@@ -262,6 +267,8 @@ class OpenAICompatibleSession(LLMSession):
             if message["content"] != TOOL_RESULT_REMOVED:
                 size -= _chars(message["content"]) - _chars(TOOL_RESULT_REMOVED)
                 message["content"] = TOOL_RESULT_REMOVED
+        while size > limit and len(self._files) > 1:
+            size -= _remove(self._files, 1, PICTURE_REMOVED)
         if size > limit:
             raise LLMError(TOO_LONG)
 
@@ -340,6 +347,17 @@ def to_model_turn(completion: ChatCompletion) -> ModelTurn:
         usage=_usage(completion),
         tool_calls=tuple(calls),
     )
+
+
+def _remove(images: list[_Image], count: int, text: str = SCREENSHOT_REMOVED) -> int:
+    """Turns the oldest `count` of them into a note; returns the characters saved."""
+    saved = 0
+    for parts, index in images[:count]:
+        note: ChatCompletionContentPartParam = {"type": "text", "text": text}
+        saved += _chars(parts[index]) - _chars(note)
+        parts[index] = note
+    del images[:count]
+    return saved
 
 
 def _chars(value: object) -> int:

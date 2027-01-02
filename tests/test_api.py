@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import subprocess
 import sys
@@ -22,17 +23,20 @@ from groot.api.auth import create_token
 from groot.bootstrap import Services, bring_back, build_group
 from groot.config import Effort, Settings
 from groot.core.actions import ActionExecutor
+from groot.core.approvals import Approvals
 from groot.core.board import Board
 from groot.core.events import JobName
 from groot.core.finished import Finished
 from groot.core.handler import EventHandler
 from groot.core.history import History
 from groot.core.jobs.base import Job, JobResult
+from groot.core.jobs.scheduled import ScheduledTasksJob
 from groot.core.memories import Memories
 from groot.core.nearest import Nearest
 from groot.core.presence import Presence
 from groot.core.privacy import Privacy
 from groot.core.reminders import ReminderList
+from groot.core.schedules import Schedules
 from groot.core.skills import SkillBook
 from groot.core.tasks import TaskBoard
 from groot.core.telling import Telling
@@ -50,6 +54,8 @@ from groot.servers.desk.server import build_server as build_desk_server
 from groot.servers.memory.server import build_server as build_memory_server
 from groot.servers.reminders.server import build_server as build_reminders_server
 from groot.servers.reminders.store import ReminderStore
+from groot.servers.schedules.server import build_server as build_schedules_server
+from groot.servers.schedules.store import ScheduleStore
 from groot.servers.skills.store import SkillStore
 from groot.servers.todos.server import build_server as build_todos_server
 from groot.servers.todos.store import TodoStore
@@ -60,6 +66,7 @@ from groot.servers.workspace.agents import Runs
 from groot.servers.workspace.server import build_server as build_workspace_server
 from groot.servers.workspace.store import Notebook
 from groot.storage.actions import ActionStore
+from groot.storage.approvals import ApprovalStore
 from groot.storage.database import connect
 from groot.storage.request_log import RequestLog
 from groot.storage.trace import NO_TRACE
@@ -138,6 +145,10 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 shipped_spec("reminders"),
                 build_reminders_server(ReminderStore(None), tz=IST, retention=timedelta(days=30)),
             ),
+            (
+                shipped_spec("schedules"),
+                build_schedules_server(ScheduleStore(None), tz=IST, retention=timedelta(days=30)),
+            ),
             (shipped_spec("desk"), build_desk_server()),
             (shipped_spec("memory"), build_memory_server(s.profile_path)),
             (shipped_spec("workspace"), build_workspace_server(notebook)),
@@ -167,12 +178,18 @@ def build_client(settings: Settings, provider: ScriptedProvider) -> TestClient:
                 fetch=group.sync.fetch,
                 restart=lambda: None,
             )
+            handler = EventHandler(s, agent, log, jobs, finished=finished)
+            later = ScheduledTasksJob(
+                hub=hub, handle=handler.handle, notifier=NullNotifier(), quiet_hours=None
+            )
             yield Services(
-                handler=EventHandler(s, agent, log, jobs, finished=finished),
+                handler=handler,
                 request_log=log,
                 actions=ActionExecutor(hub, store, ttl=timedelta(minutes=30)),
+                approvals=Approvals(hub, store, ApprovalStore(None)),
                 todos=TodoList(hub),
                 reminders=ReminderList(hub),
+                schedules=Schedules(hub, later),
                 tasks=TaskBoard(hub),
                 history=History(hub, writes, store),
                 memories=Memories(hub),
@@ -352,6 +369,65 @@ def test_rejected_write_never_runs(settings: Settings) -> None:
         test_client.__exit__(None, None, None)
 
 
+def test_a_yes_to_all_like_it_makes_a_rule_that_can_be_removed(settings: Settings) -> None:
+    # Arrange
+    NOTES.clear()
+    test_client, body = propose_alarm(settings)
+    headers = auth(settings)
+    try:
+        (proposal,) = body["proposals"]
+
+        # Act
+        offer = test_client.get(f"/approvals/offer/{proposal['id']}", headers=headers)
+        done = test_client.post(
+            f"/actions/{proposal['id']}/confirm",
+            headers=headers,
+            json={"always": {"same": ["at"]}},
+        )
+        listing = test_client.get("/approvals", headers=headers).json()
+        (rule,) = listing["rules"]
+        removed = test_client.delete(f"/approvals/{rule['id']}", headers=headers)
+        again = test_client.delete(f"/approvals/{rule['id']}", headers=headers)
+
+        # Assert
+        assert proposal["always"]
+        assert [limit["name"] for limit in offer.json()["limits"]] == ["at"]
+        assert done.json()["status"] == "executed"
+        assert NOTES == ["07:00"]
+        assert (rule["tool"], rule["same"]) == ("clock__set_alarm", {"at": "07:00"})
+        assert "clock__set_alarm" in [tool["tool"] for tool in listing["tools"]]
+        assert removed.status_code == 204
+        assert again.status_code == 409
+    finally:
+        test_client.__exit__(None, None, None)
+
+
+def test_a_rule_that_cant_be_made_runs_nothing(settings: Settings) -> None:
+    # Arrange
+    NOTES.clear()
+    test_client, body = propose_alarm(settings)
+    headers = auth(settings)
+    try:
+        (proposal,) = body["proposals"]
+
+        # Act
+        refused = test_client.post(
+            f"/actions/{proposal['id']}/confirm",
+            headers=headers,
+            json={"always": {"same": ["colour"]}},
+        )
+        unknown = test_client.post("/approvals", headers=headers, json={"tool": "clock__ping"})
+        anyone = test_client.get("/approvals")
+
+        # Assert
+        assert refused.status_code == 409
+        assert NOTES == []
+        assert unknown.status_code == 409
+        assert anyone.status_code == 401
+    finally:
+        test_client.__exit__(None, None, None)
+
+
 def test_actions_need_the_token(client: TestClient) -> None:
     # Act
     listed = client.get("/actions")
@@ -448,6 +524,47 @@ def test_reminders_can_be_listed_and_cancelled(settings: Settings) -> None:
     assert anyone.status_code == 401
 
 
+def test_what_is_scheduled_can_be_listed_done_paused_and_cancelled(settings: Settings) -> None:
+    # Arrange
+    at = (datetime.now(IST) + timedelta(days=1)).replace(tzinfo=None).isoformat(timespec="minutes")
+    asked: dict[str, object] = {"title": "Mail", "task": "Look", "at": at, "repeat": "daily"}
+    provider = ScriptedProvider(
+        settings,
+        [
+            tool_turn(("schedules__schedule_task", asked)),
+            text_turn("Every day from tomorrow."),
+            text_turn("Nothing came."),
+        ],
+    )
+    with build_client(settings, provider) as client:
+        headers = auth(settings)
+        client.post("/events", json={"text": "Look at my mail every day"}, headers=headers)
+
+        def listed() -> Any:
+            return client.get("/schedules", headers=headers).json()
+
+        # Act
+        (task,) = listed()["scheduled"]
+        where = f"/schedules/{task['id']}"
+        ran = client.post(f"{where}/run", headers=headers)
+        while (after := listed()["scheduled"][0])["running"]:
+            pass
+        client.post(f"{where}/pause", headers=headers)
+        paused = listed()["scheduled"][0]["paused"]
+        client.post(f"{where}/resume", headers=headers)
+        resumed = listed()["scheduled"][0]["paused"]
+        cancelled = client.delete(where, headers=headers)
+        again = client.delete(where, headers=headers)
+        anyone = client.get("/schedules")
+
+    # Assert
+    assert (task["title"], task["repeats"][:9], task["last"]) == ("Mail", "every day", "")
+    assert (ran.status_code, after["last"], after["due_at"]) == (204, "ok", task["due_at"])
+    assert (paused, resumed) == (True, False)
+    assert (cancelled.status_code, again.status_code) == (204, 409)
+    assert anyone.status_code == 401
+
+
 def test_facts_can_be_added_listed_and_forgotten(client: TestClient, settings: Settings) -> None:
     # Act
     added = client.post("/memory", json={"fact": "Ariel is my manager"}, headers=auth(settings))
@@ -478,6 +595,7 @@ def test_privacy_lists_what_is_kept_and_deletes_only_what_it_may(
         "memory",
         "todos",
         "reminders",
+        "schedules",
         "made_tools",
         "skills",
         "workspace",
@@ -486,6 +604,7 @@ def test_privacy_lists_what_is_kept_and_deletes_only_what_it_may(
         "trace",
         "tasks",
         "mail",
+        "approvals",
     ]
     assert deleted.status_code == 204
     assert refused.status_code == 422
@@ -566,6 +685,38 @@ def test_a_fill_comes_back_and_the_log_keeps_only_a_screen_flag(settings: Settin
     assert row["screen"] == 1
     stored = [str(v) for v in tuple(row)]
     assert not any("Thursday" in v or "Thu 10-12" in v for v in stored)
+
+
+def test_a_file_travels_with_the_question_and_the_log_keeps_nothing_of_it(
+    settings: Settings,
+) -> None:
+    # Arrange
+    provider = ScriptedProvider(settings, [text_turn("Up 4%.")])
+    file = {"name": "results.txt", "data": base64.b64encode(b"Up 4%").decode()}
+    with build_client(settings, provider) as client:
+        # Act
+        reply = client.post(
+            "/events", json={"text": "", "attachments": [file]}, headers=auth(settings)
+        )
+
+    # Assert
+    assert reply.json()["answer"] == "Up 4%."
+    assert "Up 4%" in provider.user_texts[0]
+    row = connect(settings.db_path).execute("SELECT * FROM request_log").fetchone()
+    assert not any("results" in str(v) or "4%" in str(v) for v in tuple(row))
+
+
+def test_a_file_that_is_no_file_is_refused(settings: Settings) -> None:
+    # Arrange
+    file = {"name": "results.txt", "data": "not base64"}
+    with build_client(settings, ScriptedProvider(settings, [])) as client:
+        # Act
+        reply = client.post(
+            "/events", json={"text": "q", "attachments": [file]}, headers=auth(settings)
+        )
+
+    # Assert
+    assert reply.status_code == 422
 
 
 def test_a_streamed_event_sends_each_sentence_then_the_result(settings: Settings) -> None:

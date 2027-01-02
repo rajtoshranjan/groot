@@ -4,6 +4,7 @@
 // next filled in Groot's green.
 
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PanelView: View {
     @ObservedObject var model: PanelModel
@@ -12,6 +13,7 @@ struct PanelView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            if model.mode.hasField, !model.mode.isThinking { AttachmentRow(attachments: model.attachments) }
             content
         }
         .frame(width: Metrics.panelWidth, alignment: .topLeading)
@@ -21,6 +23,7 @@ struct PanelView: View {
                 .strokeBorder(Palette.edge, lineWidth: 1)
         )
         .tint(Palette.accent)
+        .onDrop(of: [.fileURL, .image], isTargeted: nil, perform: dropped)
         .onExitCommand { model.cancel() }
         .onChange(of: model.focusRequest) { fieldFocused = true }
     }
@@ -64,8 +67,31 @@ struct PanelView: View {
 
     private func submit() {
         let question = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !question.isEmpty, !model.mode.isThinking else { return }
+        // A file needs no words.
+        guard !question.isEmpty || !model.attachments.files.isEmpty, model.attachments.coming == 0,
+            !model.mode.isThinking
+        else { return }
         model.actions.ask(question, model.includeWindow && model.frontApp != nil)
+    }
+
+    /// Files, or a picture from a page that is no file here.
+    private func dropped(_ providers: [NSItemProvider]) -> Bool {
+        guard model.mode.hasField, !model.mode.isThinking else { return false }
+        for provider in providers {
+            if provider.canLoadObject(ofClass: URL.self) {
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else { return }
+                    Task { @MainActor in model.attachments.add([url]) }
+                }
+            } else {
+                provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data else { return }
+                    Task { @MainActor in model.attachments.add(picture: data) }
+                }
+            }
+        }
+        model.actions.dropped()
+        return true
     }
 
     private var title: String {
@@ -81,9 +107,12 @@ struct PanelView: View {
     @ViewBuilder
     private var trailing: some View {
         switch model.mode {
-        case .ask: EmptyView()
+        case .ask: AttachButton(attachments: model.attachments, choose: model.actions.chooseFiles)
         case .thinking: KeyHint(key: "esc", does: "stop")
         case .confirm, .countdown: EmptyView()
+        case .answer, .problem:
+            AttachButton(attachments: model.attachments, choose: model.actions.chooseFiles)
+            IconButton(symbol: "xmark", help: "Close") { model.actions.close() }
         default: IconButton(symbol: "xmark", help: "Close") { model.actions.close() }
         }
     }
@@ -102,7 +131,7 @@ struct PanelView: View {
         case .problem(let message):
             Gutter { ProblemLine(message: message) }
         case .review(let proposal):
-            Gutter { ReviewBody(proposal: proposal, actions: model.actions) }
+            Gutter { ReviewBody(proposal: proposal, actions: model.actions).id(proposal.id) }
         case .result(_, let text, let failed):
             Gutter {
                 if failed {
@@ -111,8 +140,8 @@ struct PanelView: View {
                     Text(text).font(Typeface.response).textSelection(.enabled)
                 }
             }
-        case .confirm(let what, let clickOnly):
-            Gutter { ConfirmBody(what: what, clickOnly: clickOnly, answer: model.confirm) }
+        case .confirm(let what, let clickOnly, let allLike):
+            Gutter { ConfirmBody(what: what, clickOnly: clickOnly, allLike: allLike, answer: model.confirm) }
         case .countdown(let what, let deadline):
             Gutter { CountdownBody(what: what, deadline: deadline, answer: model.confirm) }
         case .todos:
@@ -133,8 +162,9 @@ private struct Gutter<Content: View>: View {
     }
 }
 
-/// A body that grows with what it holds, then scrolls past `Metrics.bodyMaxHeight`.
+/// A body that grows with what it holds, then scrolls past `most`.
 struct FittedScroll<Content: View>: View {
+    var most = Metrics.bodyMaxHeight
     @ViewBuilder let content: Content
     @State private var height: CGFloat = 1
 
@@ -146,7 +176,7 @@ struct FittedScroll<Content: View>: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         }
         .scrollBounceBehavior(.basedOnSize)
-        .frame(height: min(max(height, 1), Metrics.bodyMaxHeight))
+        .frame(height: min(max(height, 1), most))
     }
 }
 
@@ -164,6 +194,15 @@ private struct Buttons<Content: View>: View {
 }
 
 // MARK: - Asking
+
+private struct AttachButton: View {
+    @ObservedObject var attachments: Attachments
+    let choose: () -> Void
+
+    var body: some View {
+        IconButton(symbol: "paperclip", help: "Add a file or picture", action: choose).disabled(!attachments.hasRoom)
+    }
+}
 
 private struct AskFooter: View {
     @ObservedObject var model: PanelModel
@@ -250,6 +289,10 @@ private struct ReviewBody: View {
     let proposal: Proposal
     let actions: PanelActions
     @State private var showsScript = false
+    /// What a yes for good could keep the same, once the user asked for one.
+    @State private var offer: AlwaysOffer?
+    @State private var kept: Set<String> = []
+    @State private var problem = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -268,7 +311,7 @@ private struct ReviewBody: View {
             }
         }
         // Every argument, in full: what runs is exactly what is shown.
-        FittedScroll {
+        FittedScroll(most: offer == nil ? Metrics.bodyMaxHeight : 180) {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 8) {
                 ForEach(proposal.rows, id: \.name) { row in
                     GridRow {
@@ -307,11 +350,31 @@ private struct ReviewBody: View {
             // Open at once when it could take something of yours to a website.
             .onAppear { showsScript = proposal.warning != nil }
         }
+        if let offer { AlwaysPart(offer: offer, kept: $kept) }
+        if !problem.isEmpty { ProblemLine(message: problem) }
         Buttons {
-            Button("Later") { actions.close() }.buttonStyle(.secondary)
-            Button("Reject") { actions.decide(proposal, false) }.buttonStyle(.secondary)
-            // No keyboard shortcut: a write runs only on a deliberate click.
-            Button("Run") { actions.decide(proposal, true) }.buttonStyle(.primary)
+            // No keyboard shortcuts: a write runs only on a deliberate click.
+            if offer != nil {
+                Button("Back") { offer = nil }.buttonStyle(.secondary)
+                Button("Run and Always Allow") { actions.decide(proposal, .always(kept)) }.buttonStyle(.primary)
+            } else {
+                if proposal.always == true { Button("Always Allow…", action: askAlways).buttonStyle(.secondary) }
+                Button("Later") { actions.close() }.buttonStyle(.secondary)
+                Button("Reject") { actions.decide(proposal, .reject) }.buttonStyle(.secondary)
+                Button("Run") { actions.decide(proposal, .run) }.buttonStyle(.primary)
+            }
+        }
+    }
+
+    private func askAlways() {
+        problem = ""
+        Task {
+            switch await AlwaysOffer.of(proposal) {
+            case .success(let found):
+                kept = Set(found.limits.filter { $0.suggested || $0.fixed }.map(\.name))
+                offer = found
+            case .failure(let why): problem = why.description
+            }
         }
     }
 }
@@ -319,7 +382,8 @@ private struct ReviewBody: View {
 private struct ConfirmBody: View {
     let what: String
     let clickOnly: Bool
-    let answer: (Bool) -> Void
+    let allLike: Bool
+    let answer: (CardAnswer) -> Void
 
     var body: some View {
         Text(what.prefix(1).uppercased() + what.dropFirst())
@@ -327,9 +391,14 @@ private struct ConfirmBody: View {
             .fixedSize(horizontal: false, vertical: true)
         Text(clickOnly ? "Click Do it to go ahead, or say no." : "Say yes or no, say what to change, or click.").font(Typeface.detail).foregroundStyle(.secondary)
         Buttons {
-            Button("Stop") { answer(false) }.buttonStyle(.secondary)
+            if allLike {
+                Button("Yes to all like this") { answer(.all) }
+                    .buttonStyle(.secondary)
+                    .help("Groot won't ask again about steps of this kind in this window, until you say something else.")
+            }
+            Button("Stop") { answer(.no) }.buttonStyle(.secondary)
             // No keyboard shortcut: a stray Return must never say yes.
-            Button("Do it") { answer(true) }.buttonStyle(.primary)
+            Button("Do it") { answer(.yes) }.buttonStyle(.primary)
         }
     }
 }
@@ -337,7 +406,7 @@ private struct ConfirmBody: View {
 private struct CountdownBody: View {
     let what: String
     let deadline: Date
-    let answer: (Bool) -> Void
+    let answer: (CardAnswer) -> Void
 
     var body: some View {
         Text(what.prefix(1).uppercased() + what.dropFirst())
@@ -348,9 +417,9 @@ private struct CountdownBody: View {
                 .font(Typeface.detail).foregroundStyle(.secondary)
         }
         Buttons {
-            Button("Stop") { answer(false) }.buttonStyle(.secondary)
+            Button("Stop") { answer(.no) }.buttonStyle(.secondary)
             // No keyboard shortcut: a stray Return must never cut the review short.
-            Button("Do it now") { answer(true) }.buttonStyle(.primary)
+            Button("Do it now") { answer(.yes) }.buttonStyle(.primary)
         }
     }
 }

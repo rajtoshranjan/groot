@@ -96,8 +96,11 @@ Everything the Mac's panel and Settings window do has a command here:
 
 ```sh
 .venv/bin/groot ask "what's on tomorrow?"
+.venv/bin/groot ask "when can I give notice?" --file lease.pdf
 .venv/bin/groot actions                # writes waiting for your OK
 .venv/bin/groot confirm <id>           # shows it in full, then asks y/N
+.venv/bin/groot approvals              # what you always allow
+.venv/bin/groot schedules              # what Groot does later, by itself
 .venv/bin/groot todos
 .venv/bin/groot tasks                  # queued, running and recent tasks
 .venv/bin/groot memory                 # what Groot has learned about you
@@ -106,8 +109,8 @@ Everything the Mac's panel and Settings window do has a command here:
 .venv/bin/groot mcp list
 ```
 
-A write proposed by voice is never confirmed by voice. Review it here with
-`groot confirm`, on your Mac or [on your phone](always-on.md#5-point-your-clients-at-the-box).
+What you ask for by voice is done, if it can be undone. A write that waits for your yes is never
+confirmed by voice ([when Groot asks](approvals.md)). Review it here with `groot confirm`, on your Mac or [on your phone](always-on.md#5-point-your-clients-at-the-box).
 
 ## Reminders and notifications
 

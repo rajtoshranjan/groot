@@ -33,6 +33,8 @@ class Steering:
     followed: bool = False
     # Whether the latest correction came without Groot's name: it may be other talk.
     overheard: bool = False
+    # Whether the corrections may order something (`RunState.unsure`).
+    sure: bool = True
     _stopped: bool = False
     _paused: bool = False
     _corrections: list[str] = field(default_factory=list)
@@ -52,6 +54,13 @@ class Steering:
     def corrected(self) -> bool:
         return bool(self._corrections)
 
+    @property
+    def halted(self) -> Literal["", "stopped", "corrected"]:
+        """Why nothing more may be begun, if it may not."""
+        if self._stopped:
+            return "stopped"
+        return "corrected" if self._corrections else ""
+
     def stop(self) -> None:
         self._stopped = True
         self._paused = False
@@ -69,8 +78,9 @@ class Steering:
         self._paused = False
         self._resumed.set()
 
-    def correct(self, text: str, *, overheard: bool = False) -> None:
+    def correct(self, text: str, *, overheard: bool = False, sure: bool = True) -> None:
         """The user's own words, changing or adding to what they asked."""
+        self.sure = sure and (self.sure or not self._corrections)
         self.overheard = overheard and (self.overheard or not self._corrections)
         self._corrections.append(text)
         # A correction is also a resume: the user is back and has said what next.

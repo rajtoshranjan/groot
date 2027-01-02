@@ -1,19 +1,23 @@
-"""Did the user ask for this change? Decided apart from the conversation.
+"""Did the user ask for this? Decided apart from the conversation.
 
-Once a conversation has read other people's text (mail, invites, the screen), a
-change it wants to make to Groot's own data may be theirs or the user's. This
-asks the model in a request of its own, with no tools, that is given only what
-the user said, what was already known about them and the change itself: never
+Two questions come here. Once a conversation has read other people's text (mail,
+invites, the screen), a change it wants to make to Groot's own data may be theirs or
+the user's (`asked_for`). And what others will see, or what is hard to undo, needs no
+card when the user has already ordered exactly that (`ordered`).
+
+Either is asked of the model in a request of its own, with no tools, that is given
+only what the user said, what was already known about them and the change itself: never
 what other people wrote, so nothing they wrote can answer for the user. The
-loop runs the change on a yes and shows it to the user first on anything else.
+loop goes ahead on a yes and shows it to the user first on anything else.
 """
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
-from groot.agent.prompt import ASKED_INSTRUCTIONS
+from groot.agent.prompt import ASKED_INSTRUCTIONS, ORDERED_INSTRUCTIONS, time_context
 from groot.domain.permissions import RunState
 from groot.domain.text import truncate
 from groot.llm.base import BaseLLMProvider, ToolCall, ToolSpec, Usage
@@ -22,12 +26,18 @@ from groot.llm.base import BaseLLMProvider, ToolCall, ToolSpec, Usage
 EARLIER = 10
 WORDS_LIMIT = 1000
 
-_SCHEMA: dict[str, Any] = {
-    "type": "object",
-    "properties": {"asked": {"type": "boolean"}, "theirs": {"type": "boolean"}},
-    "required": ["asked", "theirs"],
-    "additionalProperties": False,
-}
+
+def _answers(*names: str) -> dict[str, Any]:
+    return {
+        "type": "object",
+        "properties": {name: {"type": "boolean"} for name in names},
+        "required": list(names),
+        "additionalProperties": False,
+    }
+
+
+_ASKED = _answers("asked", "theirs")
+_ORDERED = _answers("ordered", "expected")
 
 
 @dataclass(frozen=True)
@@ -62,12 +72,55 @@ async def asked_for(
             },
             ensure_ascii=False,
         ),
-        schema=_SCHEMA,
+        schema=_ASKED,
     )
     # Anything but a plain true is a no: the user is then shown the change.
     return Asked(
         asked=result.data.get("asked") is True,
         theirs=result.data.get("theirs") is True,
+        usage=result.usage,
+    )
+
+
+@dataclass(frozen=True)
+class Ordered:
+    # The user's words order this, or a task it is plainly part of.
+    ordered: bool
+    # Nothing in it would surprise them.
+    expected: bool
+    usage: Usage
+
+    @property
+    def runs(self) -> bool:
+        return self.ordered and self.expected
+
+
+async def ordered(
+    provider: BaseLLMProvider, what: Mapping[str, object], state: RunState, now: datetime
+) -> Ordered:
+    """Whether the user has already told Groot to do `what`, so that asking once more
+    would be asking twice. Raises LLMError when it can't be told."""
+    earlier, latest = state.orders()
+    if not latest:
+        # Somebody else may have said it: no words of theirs to go by.
+        return Ordered(ordered=False, expected=False, usage=Usage())
+    result = await provider.complete_structured(
+        system=ORDERED_INSTRUCTIONS,
+        prompt=json.dumps(
+            {
+                "now": time_context(now),
+                "said_earlier": _words(earlier[-EARLIER:]),
+                "said_now": _words(latest),
+                "known": state.profile,
+                "about_to": what,
+            },
+            ensure_ascii=False,
+        ),
+        schema=_ORDERED,
+    )
+    return Ordered(
+        ordered=result.data.get("ordered") is True,
+        expected=result.data.get("expected") is True,
         usage=result.usage,
     )
 

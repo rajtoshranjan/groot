@@ -66,8 +66,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Appearance.saved.apply()
         panel.model.actions = PanelActions(
             ask: { [weak self] question, includeWindow in self?.submitTyped(question, includeWindow: includeWindow) },
+            chooseFiles: { [weak self] in self?.panel.chooseFiles() },
+            dropped: { [weak self] in self?.panel.dropped() },
             review: { [weak self] proposal in self?.panel.show(.review(proposal)) },
-            decide: { [weak self] proposal, run in self?.decide(proposal, run: run) },
+            decide: { [weak self] proposal, decision in self?.decide(proposal, decision) },
             close: { [weak self] in self?.panel.hide() })
         setStatus(.idle)
         statusItem.menu = NSMenu()
@@ -113,6 +115,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         LogFiles.trace = settings.tracePath.map(URL.init(fileURLWithPath:))
         HelperLog.info("configured (service: \(service), client: \(client))")
         tmpDir = URL(fileURLWithPath: settings.tmpDir)
+        panel.model.attachments.folder = tmpDir
         let link = URL(fileURLWithPath: settings.helperLinkPath)
         if link != controlPath {
             controlServer?.stop()
@@ -400,9 +403,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Typed questions
 
-    private func ask(_ question: String, screen: URL?, target: FocusTarget?, turn: Int) async {
+    /// `shown` is the question as the user sees it again, which for files without a word
+    /// is their names.
+    private func ask(
+        _ question: String, shown: String, screen: URL?, files: [Attachment], target: FocusTarget?, turn: Int
+    ) async {
         var args = ["ask", "--client", "helper", "--json", "--background"]
         if let screen { args += ["--screen", screen.path] }
+        for file in files { args += ["--file", file.file.path] }
         // Once it has made way, even before it is sent, it is asked without the Mac:
         // that belongs to the question after it.
         if turn == typedTurn {
@@ -414,7 +422,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             control.begin(saying: question, deliberate: true)
         }
         let output = await Groot.run(
-            args + ["--", question], started: { [weak self] process in
+            args + (question.isEmpty ? [] : ["--", question]), started: { [weak self] process in
                 if let self, self.typedTurn != turn { return }
                 guard let self, self.typedBusy, !self.stopped else {
                     if process.isRunning { process.interrupt() }
@@ -424,9 +432,12 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             })
         Self.discard(screen)
         let reply = try? JSONDecoder().decode(Reply.self, from: Data(output.stdout.utf8))
+        let failed = turn == typedTurn && !stopped && reply == nil
+        // So it can be asked again as it was.
+        if failed { panel.model.attachments.giveBack(files) } else { AttachmentFiles.discard(files) }
         guard turn == typedTurn else {
             // It made way for another question. Done all the same, its answer still counts.
-            if let reply, reply.outcome == "ok" { finished(reply, question: question) }
+            if let reply, reply.outcome == "ok" { finished(reply, question: shown) }
             return
         }
         control.end()
@@ -445,10 +456,10 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let notes = [typed, reply.note].compactMap { $0 }
             let note = notes.isEmpty ? nil : notes.joined(separator: "\n")
             if reply.proposals.isEmpty {
-                tell(reply.answer, question: question, note: note)
+                tell(reply.answer, question: shown, note: note)
             } else {
                 // Writes wait for the user's yes: they stay in the centre.
-                let answer = Answer(question: question, text: reply.answer, note: note, waiting: reply.proposals)
+                let answer = Answer(question: shown, text: reply.answer, note: note, waiting: reply.proposals)
                 let focus = filled == nil && !control.didControl && !panel.isInUse
                 panel.whenFree { [weak self] in self?.panel.show(.answer(answer), focus: focus) }
             }
@@ -484,6 +495,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         model.frontApp = typedFront.flatMap { NSRunningApplication(processIdentifier: $0)?.localizedName }
         model.includeWindow = false
         model.draft = ""
+        model.attachments.clear()
         panel.show(.ask)
     }
 
@@ -495,12 +507,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         typedBusy = true
         typedTurn += 1
         let turn = typedTurn
+        let files = panel.model.attachments.hand()
+        let shown = panel.model.attachments.named(question, files)
         voice.send("pause")
         if buddy.isEnabled {
             // The buddy by the cursor shows Groot working; the centre stays clear.
             panel.hide()
         } else {
-            panel.show(.thinking(question), focus: false)
+            panel.show(.thinking(shown), focus: false)
             panel.releaseFocus()
         }
         let front = typedFront
@@ -517,12 +531,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if includeWindow {
                 if turn == typedTurn { setStatus(.thinking) }
                 guard let front, let tmpDir, let captured = await ScreenGrab.capture(pid: front, into: tmpDir) else {
+                    panel.model.attachments.giveBack(files)
                     problem("Groot couldn't see that window. Allow Accessibility and Screen Recording from Groot's menu.")
                     return
                 }
                 screen = captured
             }
-            await ask(question, screen: screen, target: target, turn: turn)
+            await ask(question, shown: shown, screen: screen, files: files, target: target, turn: turn)
         }
     }
 
@@ -537,14 +552,17 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Runs or rejects a reviewed write, exactly as it was shown. The panel is free for
     /// something else meanwhile; how it went is said once it is known.
-    private func decide(_ proposal: Proposal, run: Bool) {
+    private func decide(_ proposal: Proposal, _ decision: Decision) {
         panel.hide()
         Task {
-            if run {
+            switch decision {
+            case .run:
                 if proposal.isMadeTool { tell("Running it. I’ll show you what it returns.") }
                 if proposal.opensAddress { tell("Opening it. I’ll answer once I’ve read it.") }
                 await carryOut(proposal)
-            } else {
+            case .always(let kept):
+                await carryOut(proposal, AlwaysOffer.arguments(keeping: kept))
+            case .reject:
                 let output = await Groot.run(["reject", proposal.id])
                 if output.status == 0 {
                     tell("Nothing has run.", title: "Rejected")
@@ -558,8 +576,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Shows all that came of it. For a tool Groot made that is what its first run returned:
     /// the answer to what was asked.
-    private func carryOut(_ proposal: Proposal) async {
-        let output = await Groot.run(["confirm", proposal.id, "--json"])
+    private func carryOut(_ proposal: Proposal, _ always: [String] = []) async {
+        let output = await Groot.run(["confirm", proposal.id, "--json"] + always)
         guard output.status == 0, let outcome = try? JSONDecoder().decode(ActionOutcome.self, from: Data(output.stdout.utf8))
         else {
             tell("Couldn't run it. \(output.error)", title: "Couldn't run it", failed: true)
@@ -815,9 +833,11 @@ enum Main {
             let buddy = MainActor.assumeIsolated { BuddyTests.run() }
             let logs = LogParserTests.run()
             let board = MainActor.assumeIsolated { BoardTests.run() }
+            let attached = AttachmentTests.run()
+            let approvals = ApprovalTests.run()
             Task { @MainActor in
                 let moves = await WindowMove.selfTest()
-                exit(moves && fill && control && confirm && consent && input && held && names && apps && menus && annotate && review && made && skills && devices && codes && voice && geometry && logs && buddy && board ? 0 : 1)
+                exit(moves && fill && control && confirm && consent && input && held && names && apps && menus && annotate && review && made && skills && devices && codes && voice && geometry && logs && buddy && board && attached && approvals ? 0 : 1)
             }
             dispatchMain()
         }

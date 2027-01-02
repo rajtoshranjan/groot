@@ -2,7 +2,7 @@
 // on the screen can talk the model past it. Some apps are off limits entirely
 // (and hidden from its screenshots), password fields are never typed into, and
 // a click on a Send/Buy/Delete-style button or a Return that sends a message
-// waits for the user to say yes, unless they just have (Consent.swift).
+// waits for the user to say yes, unless they have already (Consent.swift).
 
 import Foundation
 

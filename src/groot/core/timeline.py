@@ -98,6 +98,9 @@ def _step_title(step: dict[str, Any]) -> str:
             return f"Then did: {detail.get('text', '')}"
         case "screen":
             return "Your window was attached"
+        case "file":
+            what = "A picture you sent" if name == "picture" else "A file you sent"
+            return f"{what} couldn't be read" if status == "error" else f"{what} was read"
         case "conversation":
             return "Followed up on the last question" if name == "follow-up" else "New conversation"
         case "fill":
@@ -198,6 +201,8 @@ def _summary(
 ) -> str:
     who = {"question": "question", "steer": "word to a running task", "job": "timer job"}
     what = f"{request['client'].capitalize()} {who.get(request['kind'], request['kind'])}"
+    if request["kind"] == "scheduled":
+        what = "Scheduled task"
     if request["kind"] == "job":
         what = f"Timer job {request['text'].replace('_', ' ')}"
     if running:

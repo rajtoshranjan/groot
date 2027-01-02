@@ -14,7 +14,9 @@ from groot.agent.skills import ALL_SKILLS
 from groot.config import Settings
 from groot.core.sync import Sync
 from groot.core.workspaces import Workspaces
+from groot.domain.schedules import LIST_SCHEDULED
 from groot.errors import GrootError, ToolError
+from groot.storage.approvals import ApprovalStore
 from groot.storage.journal import Journal
 from groot.storage.trace import Trace, TraceLog, trace_extent
 from groot.tools.hub import ToolHub
@@ -51,6 +53,7 @@ class Privacy:
         trace: Trace,
         forget_conversation: Callable[[], None],
         sync: Sync | None = None,
+        approvals: ApprovalStore | None = None,
     ) -> None:
         self._settings = settings
         self._hub = hub
@@ -59,6 +62,7 @@ class Privacy:
         self._trace = trace
         self._forget_conversation = forget_conversation
         self._sync = sync
+        self._approvals = approvals
 
     async def listing(self) -> list[Kept]:
         settings = self._settings
@@ -86,6 +90,14 @@ class Privacy:
                 str(settings.reminders_path),
                 f"Until they are delivered, then {_days(settings.retention_days)}",
                 count=await self._count("reminders__list_reminders", "reminders"),
+            ),
+            Kept(
+                "schedules",
+                "Scheduled tasks",
+                "What you asked Groot to do later, and when. Not what came of it.",
+                str(settings.schedules_path),
+                f"Until they are over, then {_days(settings.retention_days)}",
+                count=await self._count(LIST_SCHEDULED, "scheduled"),
             ),
             Kept(
                 "made_tools",
@@ -131,6 +143,16 @@ class Privacy:
                 "Which messages you were alerted to, and the changes Groot proposed.",
                 str(settings.db_path),
                 _days(settings.retention_days),
+            ),
+            Kept(
+                "approvals",
+                "What you always allow",
+                "The changes that need no click, with whom or what each is limited to, and "
+                "which ones ran.",
+                str(settings.approvals_path),
+                "Until you remove them in Settings → Approvals. What ran: "
+                + _days(settings.retention_days),
+                count=len(self._approvals.rules()) if self._approvals else 0,
             ),
             *self._of_several_devices(),
         ]

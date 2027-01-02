@@ -87,7 +87,7 @@ struct PrivacyPane: View {
     @State private var bringingBack: Kept?
 
     private static let places: [String: BoardPlace] = [
-        "memory": .aboutYou, "todos": .today, "reminders": .today, "made_tools": .tools, "skills": .tools,
+        "memory": .aboutYou, "todos": .today, "reminders": .today, "schedules": .today, "made_tools": .tools, "skills": .tools,
         "workspace": .notebook, "replaced": .replaced,
     ]
 

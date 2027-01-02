@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, cast
@@ -14,6 +14,8 @@ from groot.config import Effort, Settings
 from groot.errors import LLMError, ModelUnavailable
 from groot.llm.base import (
     NO_WORDS,
+    PICTURE_REMOVED,
+    PICTURES_KEPT,
     SCREENSHOT_LIMIT,
     SCREENSHOTS_KEPT,
     BaseLLMProvider,
@@ -35,6 +37,7 @@ from groot.llm.base import (
 if TYPE_CHECKING:
     import anthropic
     from anthropic.types.beta import (
+        BetaContentBlock,
         BetaContentBlockParam,
         BetaContextManagementConfigParam,
         BetaImageBlockParam,
@@ -47,6 +50,9 @@ if TYPE_CHECKING:
     )
 
 MAX_TOKENS = 16_000
+# A request may be 32 MB. This leaves room for all that comes with one question, as base64,
+# and for the rest of the conversation.
+PICTURES_CHARS = 25_000_000
 
 # Server-side fallback: if the model declines for policy reasons, the API
 # re-runs the request on a fallback model inside the same call.
@@ -227,7 +233,8 @@ class AnthropicProvider(BaseLLMProvider):
 
 
 class AnthropicSession(LLMSession):
-    """The transcript only ever grows: the API clears old step screenshots itself."""
+    """The transcript only ever grows, but for old pictures the user sent: the API clears
+    old step screenshots itself."""
 
     def __init__(
         self,
@@ -244,14 +251,39 @@ class AnthropicSession(LLMSession):
         self._context_management = context_management
         self._output_config: BetaOutputConfigParam = {"effort": effort or provider.settings.effort}
         self._messages: list[BetaMessageParam] = []
+        # The pictures the user sent that are still in it, oldest first: the content list
+        # holding each, its index there and its size.
+        self._files: list[tuple[list[BetaContentBlockParam], int, int]] = []
 
-    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
-        if image is None:
+    def add_user_text(
+        self, text: str, image: ImageInput | None = None, files: Sequence[ImageInput] = ()
+    ) -> None:
+        shown = [*files, *([image] if image else [])]
+        if not shown:
             self._messages.append({"role": "user", "content": text})
             return
-        self._messages.append(
-            {"role": "user", "content": [_image_block(image), {"type": "text", "text": text}]}
-        )
+        parts: list[BetaContentBlockParam] = [_image_block(one) for one in shown]
+        parts.append({"type": "text", "text": text})
+        self._messages.append({"role": "user", "content": parts})
+        self._files += [(parts, n, len(one.data_base64)) for n, one in enumerate(files)]
+        self._drop_old_files()
+
+    def _drop_old_files(self) -> None:
+        """A request holds only so many pictures, and so much of them. What the model thought
+        after one that goes must go with it, as it was signed with the picture in place. That
+        may be left out here, where the turn it belongs to is over."""
+        held = len(self._files)
+        while (
+            len(self._files) > PICTURES_KEPT
+            or sum(size for _, _, size in self._files) > PICTURES_CHARS
+        ):
+            parts, index, _ = self._files.pop(0)
+            parts[index] = {"type": "text", "text": PICTURE_REMOVED}
+        if len(self._files) == held:
+            return
+        for message in self._messages:
+            if message["role"] == "assistant" and not isinstance(message["content"], str):
+                message["content"] = _without_thoughts(message["content"])
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         # All results for one assistant turn go back in a single user message.
@@ -295,6 +327,19 @@ class AnthropicSession(LLMSession):
 
     def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
         self._messages = [cast("BetaMessageParam", message) for message in transcript]
+
+
+def _without_thoughts(
+    content: Iterable[BetaContentBlockParam | BetaContentBlock],
+) -> list[BetaContentBlockParam | BetaContentBlock]:
+    """A reply but for its thinking. Its own blocks are objects, one taken over holds dicts."""
+    kept = [
+        block
+        for block in content
+        if (block["type"] if isinstance(block, dict) else block.type)
+        not in ("thinking", "redacted_thinking")
+    ]
+    return kept or [{"type": "text", "text": NO_WORDS}]
 
 
 def to_model_turn(response: BetaMessage) -> ModelTurn:

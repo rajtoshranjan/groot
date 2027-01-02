@@ -44,7 +44,7 @@ class SlowSession(LLMSession):
     def __init__(self, provider: "SlowProvider") -> None:
         self._provider = provider
 
-    def add_user_text(self, text: str, image: Any = None) -> None:
+    def add_user_text(self, text: str, image: Any = None, files: Sequence[Any] = ()) -> None:
         self._provider.user_texts.append(text)
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
@@ -744,3 +744,21 @@ async def test_a_late_voice_stop_cannot_cancel_the_next_question(settings: Setti
     # Assert
     assert stopped.outcome == "ignored"
     assert result.answer == "New answer."
+
+
+async def test_words_that_only_ask_order_nothing_whoever_adds_them() -> None:
+    # Arrange
+    steering = Steering()
+
+    # Act
+    steering.correct("to the other channel")
+    sure_alone = steering.sure
+    steering.correct("and send it", sure=False)
+    with_another = steering.sure
+    steering.take_corrections()
+    steering.correct("send it")
+
+    # Assert
+    assert sure_alone
+    assert not with_another
+    assert steering.sure

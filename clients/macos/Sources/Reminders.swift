@@ -8,8 +8,13 @@ struct Reminder: Decodable, Identifiable {
     /// "every weekday at 11:00", and the last day it does so.
     let repeats, until: String?
 
+    var rhythm: String? { Rhythm.words(repeats, until: until) }
+}
+
+/// How something repeats.
+enum Rhythm {
     /// "Every weekday at 11:00, until 30 Jan 2026".
-    var rhythm: String? {
+    static func words(_ repeats: String?, until: String?) -> String? {
         guard let repeats else { return nil }
         let words = repeats.prefix(1).uppercased() + repeats.dropFirst()
         guard let until, let day = try? Date(until, strategy: .iso8601.year().month().day()) else { return words }

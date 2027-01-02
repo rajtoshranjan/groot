@@ -20,9 +20,7 @@ def create(settings: Settings, stack: ExitStack) -> MCPServer:
         Gate(data_dir=settings.data_dir),
         tz=settings.tz,
         retention=timedelta(days=settings.retention_days),
-        timers=settings.scheduler_enabled
-        # With other devices, any of them may show what a timer has to say.
-        and (settings.notify_channel != "none" or settings.shared_settings_path.exists()),
+        timers=settings.runs_on_timers,
     )
 
 

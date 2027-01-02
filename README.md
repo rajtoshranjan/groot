@@ -22,7 +22,7 @@ Groot is a single-user assistant that runs as a local service. Ask by voice or
 by typing, from a Mac, Linux, an Android phone, a terminal, or any phone through Discord.
 
 - **Your rules come first.** A rulebook you write filters mail before the model sees it.
-- **Outside changes need your yes.** Events, email and changes to other services are shown in full and run only once you confirm them.
+- **It does what you ask, and asks about the rest.** A change you didn't order, or that can't be undone, is shown in full and runs only once you confirm it, or if you [always allow it](docs/approvals.md).
 - **Any model.** Claude, OpenAI, your ChatGPT or Claude plan, or a compatible server of your own.
 - **Extensible.** Add any MCP server, with a permission level you set for each tool.
 
@@ -33,6 +33,8 @@ by typing, from a Mac, Linux, an Android phone, a terminal, or any phone through
 | **Calendar and mail** | "What's on tomorrow?" "Anything from Ariel this morning?" | [Mail rules](docs/mail.md) |
 | **Voice** | Hold a key to talk, or say "Hey Groot" and keep the conversation going | [Voice](docs/voice.md) |
 | **Reminders, to-dos, memory** | "Every weekday at 9, remind me to stretch" | [Features](docs/features.md#5-reminders-and-to-dos) |
+| **Scheduled tasks** | "Every weekday at 8, tell me what came in overnight that needs me" | [Scheduled tasks](docs/scheduled-tasks.md) |
+| **Files and pictures** | "When can I give notice?" with your lease attached | [Attachments](docs/attachments.md) |
 | **Briefings and alerts** | A morning summary, mail alerts and heads-ups about deadlines and clashes | [Briefings](docs/always-on.md) |
 | **On an Android phone** | The whole of Groot in an app: ask, the board, reminders and settings, as on the Mac | [Android](docs/android.md) |
 | **From any phone** | Message your own Discord bot: it answers, acts once you press Run, and sends every notification | [Discord](docs/discord.md) |
@@ -143,7 +145,7 @@ Read more: [your data](docs/features.md#17-your-data) ·
 | | |
 | --- | --- |
 | **Set up** | [Setup](docs/setup.md) · [Google](docs/google-setup.md) · [Mac helper and voice](docs/voice.md) · [Discord](docs/discord.md) · [Linux](docs/linux.md) · [Android](docs/android.md) · [Your devices](docs/devices.md) · [Always-on box](docs/always-on.md) · [Claude plan (OCP)](docs/ocp.md) |
-| **Use** | [Features](docs/features.md) · [Commands](docs/features.md#14-command-line-groot) · [Mail rules](docs/mail.md) · [Events and email](docs/events-and-email.md) · [Calendar holds](docs/holds.md) · [Mac control](docs/control.md) · [Notebook](docs/workspace.md) · [MCP servers](docs/mcp-servers.md) · [Made tools](docs/made-tools.md) · [Skills](docs/skills.md) · [Web pages](docs/web-pages.md) · [Whiteboard](docs/board.md) |
+| **Use** | [Features](docs/features.md) · [Commands](docs/features.md#14-command-line-groot) · [Approvals](docs/approvals.md) · [Scheduled tasks](docs/scheduled-tasks.md) · [Attachments](docs/attachments.md) · [Mail rules](docs/mail.md) · [Events and email](docs/events-and-email.md) · [Calendar holds](docs/holds.md) · [Mac control](docs/control.md) · [Notebook](docs/workspace.md) · [MCP servers](docs/mcp-servers.md) · [Made tools](docs/made-tools.md) · [Skills](docs/skills.md) · [Web pages](docs/web-pages.md) · [Whiteboard](docs/board.md) |
 | **Tune** | [Every setting](docs/features.md#19-every-setting) · [Choosing a model](docs/model-comparison.md) · [Performance and tokens](docs/performance.md) · [Code mode](docs/code-mode.md) |
 | **Build** | [Architecture](docs/architecture.md) · [Design](docs/design.md) · [HTTP API](docs/features.md#15-http-api) · [Contributing](CONTRIBUTING.md) · [Agent guidelines](AGENTS.md) |
 

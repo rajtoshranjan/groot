@@ -252,7 +252,7 @@ private struct HistoryRow: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 Text(entry.what).font(Typeface.body)
-                if entry.failed == true { Tag("Failed") } else if entry.confirmed { Tag("You confirmed") }
+                if let mark = entry.mark { Tag(mark) }
             }
             if !entry.detail.isEmpty {
                 Text(entry.detail)

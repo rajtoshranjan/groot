@@ -5,6 +5,8 @@
 // Mac's drops in at the top.
 package dev.groot.android
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,24 +69,32 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
+import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 /** `listen` asks for the microphone when it has to, then opens it. */
 @Composable
 fun PanelView(model: PanelModel, listen: () -> Unit, chooseModel: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(Metrics.panelRadius)
+    val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { chosen ->
+        model.attachments.add(chosen)
+        // Back to the question they go with.
+        if (chosen.isNotEmpty()) model.focus()
+    }
     Column(
         modifier.widthIn(max = Metrics.panelWidth).fillMaxWidth()
             .shadow(18.dp, shape, ambientColor = Palette.Seedling.ink, spotColor = Palette.Seedling.ink)
             .clip(shape).background(Palette.current.sheet).border(1.dp, Palette.current.edge, shape)
             .animateContentSize(),
     ) {
-        Header(model, listen)
+        Header(model, listen) { choose.launch(arrayOf("*/*")) }
+        if (model.mode.hasField) AttachmentRow(model.attachments)
         Body(model, chooseModel)
     }
 }
 
 @Composable
-private fun Header(model: PanelModel, listen: () -> Unit) = Row(
+private fun Header(model: PanelModel, listen: () -> Unit, attach: () -> Unit) = Row(
     Modifier.fillMaxWidth().heightIn(min = Metrics.headerHeight).padding(start = 12.dp, end = 8.dp),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
@@ -98,7 +109,7 @@ private fun Header(model: PanelModel, listen: () -> Unit) = Row(
         },
         Modifier.weight(1f), style = Typeface.title,
     )
-    Row(verticalAlignment = Alignment.CenterVertically) { Trailing(model, listen) }
+    Row(verticalAlignment = Alignment.CenterVertically) { Trailing(model, listen, attach) }
 }
 
 @Composable
@@ -149,24 +160,28 @@ private fun QuestionField(model: PanelModel, modifier: Modifier) {
 
 /** The one thing to do next is filled: ask, once there is something to ask. */
 @Composable
-private fun RowScope.Trailing(model: PanelModel, listen: () -> Unit) {
+private fun RowScope.Trailing(model: PanelModel, listen: () -> Unit, attach: () -> Unit) {
     val keyboard = LocalFocusManager.current
     val large = 36.dp
-    when {
-        model.mode == PanelMode.Listening -> IconButton(Icons.close, "Stop listening", size = large, onClick = model::close)
-        model.mode is PanelMode.Running -> Unit
-        !model.mode.hasField -> IconButton(Icons.close, "Close", onClick = model::close)
-        model.draft.isNotBlank() -> IconButton(Icons.send, "Ask", filled = true, size = large) {
+    val attachments = model.attachments
+    val hasWords = model.draft.isNotBlank()
+    if (model.mode == PanelMode.Listening) return IconButton(Icons.close, "Stop listening", size = large, onClick = model::close)
+    if (model.mode is PanelMode.Running) return
+    if (!model.mode.hasField) return IconButton(Icons.close, "Close", onClick = model::close)
+    IconButton(Icons.attach, "Add a file or picture", enabled = attachments.hasRoom, size = large, onClick = attach)
+    if (hasWords || !attachments.isEmpty) {
+        // What goes along can be asked about by voice too.
+        if (!hasWords) IconButton(Icons.mic, "Ask by voice", size = large, onClick = listen)
+        return IconButton(Icons.send, "Ask", filled = true, enabled = attachments.coming == 0, size = large) {
             keyboard.clearFocus()
             model.submit()
         }
-        model.mode is PanelMode.Thinking || model.seedling.state == SeedlingState.SPEAKING ->
-            IconButton(Icons.stop, "Stop", size = large, onClick = model::stop)
-        else -> {
-            IconButton(Icons.mic, "Ask by voice", size = large, onClick = listen)
-            if (model.mode != PanelMode.Ask) IconButton(Icons.close, "Close", onClick = model::close)
-        }
     }
+    if (model.mode is PanelMode.Thinking || model.seedling.state == SeedlingState.SPEAKING) {
+        return IconButton(Icons.stop, "Stop", size = large, onClick = model::stop)
+    }
+    IconButton(Icons.mic, "Ask by voice", size = large, onClick = listen)
+    if (model.mode != PanelMode.Ask) IconButton(Icons.close, "Close", onClick = model::close)
 }
 
 @Composable
@@ -204,12 +219,12 @@ private fun Gutter(content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(Metrics.gutter), Arrangement.spacedBy(14.dp), content = content)
 }
 
-/** A body that grows with what it holds, then scrolls: never past half of the screen, so
+/** A body that grows with what it holds, then scrolls: never past `most` of the screen, so
  * what is behind it can still be seen. */
 @Composable
-private fun FittedScroll(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+fun FittedScroll(modifier: Modifier = Modifier, most: Float = 0.45f, content: @Composable ColumnScope.() -> Unit) {
     val screen = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-    val tallest: Dp = min(Metrics.bodyMaxHeight, screen * 0.45f)
+    val tallest: Dp = min(Metrics.bodyMaxHeight, screen * most)
     Column(modifier.fillMaxWidth().heightIn(max = tallest).verticalScroll(rememberScrollState()), content = content)
 }
 
@@ -244,9 +259,11 @@ private fun ReviewBody(proposal: Proposal, model: PanelModel) {
         }
         if (warning != null) WarningLine(warning)
     }
+    /** What a yes for good could keep the same, once the user asked for one. */
+    var offer by remember(proposal.id) { mutableStateOf<AlwaysOffer?>(null) }
     // Every argument, in full: what runs is exactly what is shown.
     Column(Modifier.clip(RoundedCornerShape(Metrics.cardRadius)).background(palette.wash).padding(12.dp)) {
-        FittedScroll {
+        FittedScroll(most = if (offer == null) 0.45f else 0.2f) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { for (row in proposal.rows) Argument(row) }
         }
     }
@@ -256,11 +273,30 @@ private fun ReviewBody(proposal: Proposal, model: PanelModel) {
         Disclosure("Script (${script.split('\n').size} lines)", isShown) { isShown = !isShown }
         if (isShown) ScriptView(script)
     }
+    var kept by remember(proposal.id) { mutableStateOf(emptySet<String>()) }
+    var problem by remember(proposal.id) { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    fun askAlways() {
+        problem = ""
+        scope.launch {
+            val output = AlwaysOffer.of(proposal)
+            offer = output.read { AlwaysOffer(JSONObject(it)) }?.also { kept = it.suggested }
+            if (offer == null) problem = output.error
+        }
+    }
+    offer?.let { found -> AlwaysPart(found, kept) { kept = it } }
+    if (problem.isNotEmpty()) ProblemLine(problem)
     // A write runs only on a deliberate tap: there is no key for it.
-    Buttons {
-        GrootButton("Later", onClick = model::close)
-        GrootButton("Reject") { model.decide(proposal, run = false) }
-        GrootButton("Run", ButtonKind.PRIMARY) { model.decide(proposal, run = true) }
+    if (offer != null) Buttons {
+        GrootButton("Back") { offer = null }
+        GrootButton("Run and Always Allow", ButtonKind.PRIMARY) { model.decide(proposal, Decision.Always(kept)) }
+    } else {
+        if (proposal.canAlways) Buttons { GrootButton("Always Allow…", onClick = ::askAlways) }
+        Buttons {
+            GrootButton("Later", onClick = model::close)
+            GrootButton("Reject") { model.decide(proposal, Decision.Reject) }
+            GrootButton("Run", ButtonKind.PRIMARY) { model.decide(proposal, Decision.Run) }
+        }
     }
 }
 

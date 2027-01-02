@@ -27,7 +27,7 @@ READ_SECONDS = 60
 
 
 START_RUN = """\
-Propose a potentially billable background run. The agent sees nothing else than what you
+Start a potentially billable background run. The agent sees nothing else than what you
 give it here: not the notebook, this conversation, the screen, a repository or a pull
 request, and it can't ask. So give it everything the brief relies on: `entries`, the
 notebook entries, sections or reports to work from, each by id with its current title
@@ -292,7 +292,7 @@ def build_server(
 
     @server.tool()
     async def cancel_run(run_id: WorkspaceRef) -> dict[str, str]:
-        """Propose stopping an active run. Already incurred usage cannot be undone."""
+        """Stop an active run. Already incurred usage cannot be undone."""
         with saying_why():
             return await workers.cancel(run_id)
 

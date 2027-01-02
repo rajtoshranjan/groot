@@ -119,6 +119,10 @@ private fun Page(section: Section, model: SettingsModel, catalog: Catalog, openB
             DevicesPane(model.devices)
             SettingCards(section, model, catalog)
         }
+        Section.APPROVALS -> {
+            SettingCards(section, model, catalog)
+            ApprovalsPane(model.approvals)
+        }
         Section.PRIVACY -> {
             SettingCards(section, model, catalog)
             PrivacyPane(model.privacy, openBoard)
@@ -514,11 +518,14 @@ fun SignInRow(
 @Composable
 private fun StatusBar(model: SettingsModel, page: String?) {
     val (devices, privacy, servers) = Triple(model.devices, model.privacy, model.servers)
+    val approvals = model.approvals
     Hairline()
     Box(Modifier.widthIn(max = PAGE_WIDTH).heightIn(min = 42.dp).padding(horizontal = 18.dp, vertical = 8.dp), Alignment.Center) {
         when {
             page == Section.SERVERS && (servers.message.isNotEmpty() || servers.testing != null) ->
                 StatusLine(servers.busy || servers.testing != null, servers.failed, servers.message)
+            page == Section.APPROVALS && approvals.message.isNotEmpty() && !model.busy ->
+                StatusLine(approvals.busy, approvals.failed, approvals.message)
             page == Section.PRIVACY && privacy.message.isNotEmpty() && !model.busy ->
                 StatusLine(privacy.busy, privacy.failed, privacy.message)
             page == Section.DEVICES && devices.message.isNotEmpty() && !model.busy ->

@@ -15,8 +15,11 @@
 #   local_input: text the helper types into your focused field, never submitted;
 #   runs without asking.
 #   local_control: steps the helper does on your Mac while you watch a task you
-#   asked for; runs without asking, guarded by the helper. Anything above
-#   becomes a proposal you confirm first.
+#   asked for; runs without asking, guarded by the helper.
+#   reversible_write: changes something outside Groot that can be undone; runs
+#   when your own words order exactly that, and is shown to you first otherwise.
+#   Anything above becomes a proposal you confirm first, unless a rule you made
+#   allows it (docs/approvals.md).
 # untrusted_content: true when results can carry text other people wrote.
 # untrusted_tools: the same, for only these tools of the server.
 # asked_only: once a run has read untrusted content, a change runs only if you
@@ -28,6 +31,9 @@
 # internal_tools: callable by Groot's own jobs, never offered to the model.
 # approval_tools: tools that ask you for a yes; a voice reply after one is
 #   always read aloud, never kept quiet.
+# instructs: arguments that tell Groot what to do later by itself; a web address in one
+#   counts as opened now.
+# always_same: by tool, the arguments a rule of yours that always allows it must fix.
 # behind: reached only by that Groot server, never by the agent or the model.
 #   Its tools are not offered; the server in front decides what it calls.
 # auth = "google": the token comes from Sign in with Google (`groot google-login`).
@@ -39,9 +45,12 @@ permission = "read"
 # Invite titles and mail are written by other people.
 untrusted_content = true
 internal_tools = ["mail_scan", "mail_lookup", "calendar_watch"]
-# Writes: each is proposed, shown in full and runs only once you confirm it.
+# Writes: one you told Groot to make runs at once if it can be undone; any other is
+# proposed, shown in full and runs only once you confirm it.
 # Deleting an event and sending mail can't be taken back once they reach people.
 tool_permissions = { create_hold = "reversible_write", remove_hold = "reversible_write", create_event = "reversible_write", update_event = "reversible_write", delete_event = "irreversible_write", send_email = "irreversible_write" }
+# An email can be always allowed only to the people you name.
+always_same = { send_email = ["to", "cc"] }
 
 [servers.google_calendar]
 # Google's official Calendar MCP server. Only the rules server talks to it and
@@ -83,6 +92,19 @@ permission = "read"
 # Reminders are Groot's own list: setting or cancelling one needs no confirmation.
 tool_permissions = { create_reminder = "private_write", cancel_reminder = "private_write", mark_delivered = "private_write" }
 internal_tools = ["due_reminders", "mark_delivered"]
+
+[servers.schedules]
+module = "groot.servers.schedules"
+# What you asked Groot to do later, by itself (docs/scheduled-tasks.md). Keeping one changes
+# only Groot's own list; when it is done, each of its steps is checked like any other.
+permission = "read"
+# As for memory: once a run has read text other people wrote, a task you didn't ask for
+# waits for your yes.
+asked_only = true
+instructs = ["task"]
+tool_permissions = { schedule_task = "private_write", cancel_scheduled = "private_write", begin_task = "private_write", end_task = "private_write", turn_task = "private_write", purge_over = "private_write" }
+# What carries them out, your own clicks, and cleaning up.
+internal_tools = ["all_scheduled", "due_tasks", "begin_task", "end_task", "turn_task", "purge_over"]
 
 [servers.todos]
 module = "groot.servers.todos"
@@ -144,7 +166,9 @@ addresses = ["url"]
 module = "groot.servers.workspace"
 permission = "irreversible_write"
 untrusted_content = true
-tool_permissions = { performance_backlog = "read", find = "read", read = "read", edit = "private_write", runs = "read", start_run = "irreversible_write", cancel_run = "irreversible_write", untold_runs = "read", mark_runs_told = "private_write", overview = "read", add_file = "private_write", remove = "private_write", give_run = "private_write", settle_run = "private_write", take_run = "irreversible_write", heed_cancelled = "private_write", drop_run = "irreversible_write" }
+# Starting an agent can be undone by stopping it: it only returns a report or a patch. One
+# that was stopped can be taken up again.
+tool_permissions = { performance_backlog = "read", find = "read", read = "read", edit = "private_write", runs = "read", start_run = "reversible_write", cancel_run = "reversible_write", untold_runs = "read", mark_runs_told = "private_write", overview = "read", add_file = "private_write", remove = "private_write", give_run = "private_write", settle_run = "private_write", take_run = "irreversible_write", heed_cancelled = "private_write", drop_run = "irreversible_write" }
 # Adding a file, deleting for good and dropping a run that waits are the user's own clicks.
 # The rest is for a run that waits for another device, and one that comes from there.
 internal_tools = ["untold_runs", "mark_runs_told", "overview", "add_file", "remove", "waiting_runs", "give_run", "settle_run", "take_run", "heed_cancelled", "drop_run"]
@@ -172,10 +196,11 @@ module = "groot.servers.computer"
 # Steps on your Mac (click, type, keys, open an app or a site), done by the
 # helper while you watch, only during a question it sent; Esc stops them. The
 # helper refuses terminals, password managers and password fields, and asks you
-# before a Send/Buy/Delete-style click or a Return that sends a message.
+# before a Send/Buy/Delete-style click or a Return that sends a message, unless
+# you have already told it to do that.
 permission = "local_control"
 # Every screenshot shows text other people wrote.
 untrusted_content = true
 # Both wait for the user's word: the reply after one is always read aloud.
 approval_tools = ["confirm", "review"]
-internal_tools = ["interrupt"]
+internal_tools = ["interrupt", "confirm_ordered"]

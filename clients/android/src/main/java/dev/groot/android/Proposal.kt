@@ -9,10 +9,12 @@ class Proposal(
     val id: String, val tool: String, private val permission: String, private val arguments: JSONObject,
     /** Proposed after reading other people's text, which may have asked for it. */
     val isTainted: Boolean,
+    /** Whether the user may say yes to all like it, for good. */
+    val canAlways: Boolean,
 ) {
     constructor(sent: JSONObject) : this(
         sent.text("id"), sent.text("tool"), sent.text("permission"), sent.optJSONObject("arguments") ?: JSONObject(),
-        sent.optBoolean("tainted"),
+        sent.optBoolean("tainted"), sent.optBoolean("always"),
     )
 
     /** One argument: its value exactly as stored, and for a date-time also in words. */
@@ -38,14 +40,7 @@ class Proposal(
             tool == "workspace__start_run" -> "Shares the brief and listed entries and files with the agent provider. Usage may cost money."
             isMadeTool -> "Groot wrote this tool. Run saves it, runs it now and keeps it for next time."
             tool == "workspace__cancel_run" -> "Stops the run. Any usage so far still counts."
-            else -> when (permission) {
-                "private_write" -> "Changes only what Groot keeps for you. You can undo it."
-                "reversible_write" -> "Changes something outside Groot. You can undo it."
-                "irreversible_write" -> "Changes something outside Groot. It can't be undone."
-                "physical" -> "Acts on something in the physical world."
-                "read" -> "Opens this address. The website sees everything that is in it."
-                else -> "Permission: $permission."
-            }
+            else -> meaning(permission)
         }
 
     /** Every argument, in a fixed order, shown in full: what it is first, then when (start
@@ -92,18 +87,28 @@ class Proposal(
 
     private fun written(key: String): String = if (arguments.has(key)) write(arguments.opt(key)) else ""
 
-    private companion object {
-        val KINDS = mapOf("str" to "text", "int" to "whole number", "float" to "number", "bool" to "yes or no")
-        val LEADING = listOf(
+    companion object {
+        private val KINDS = mapOf("str" to "text", "int" to "whole number", "float" to "number", "bool" to "yes or no")
+        private val LEADING = listOf(
             "current_title", "current_start", "title", "summary", "subject", "when", "to", "url", "text", "start", "end",
             "due")
 
-        fun rank(key: String): Int = LEADING.indexOf(key).let { if (it < 0) LEADING.size else it }
+        fun meaning(permission: String): String = when (permission) {
+            "private_write" -> "Changes only what Groot keeps for you. You can undo it."
+            "reversible_write" -> "Changes something outside Groot. You can undo it."
+            "irreversible_write" -> "Changes something outside Groot. It can't be undone."
+            "physical" -> "Acts on something in the physical world."
+            "read" -> "Opens this address. The website sees everything that is in it."
+            else -> "Permission: $permission."
+        }
 
+        private fun rank(key: String): Int = LEADING.indexOf(key).let { if (it < 0) LEADING.size else it }
+
+        /** An argument's name: `start_date` is "Start date". */
         fun words(name: String): String = name.replace('_', ' ').replaceFirstChar(Char::uppercase)
 
         /** Arguments are shown, never interpreted, so any value becomes text, on one line. */
-        fun write(value: Any?): String = when (value) {
+        private fun write(value: Any?): String = when (value) {
             null, JSONObject.NULL -> "none"
             is JSONArray -> (0 until value.length()).joinToString { write(value.opt(it)) }
             is JSONObject -> value.keys().asSequence().sorted().joinToString { "$it: ${write(value.opt(it))}" }

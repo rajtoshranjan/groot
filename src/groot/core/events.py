@@ -7,10 +7,13 @@ EventHandler.handle. Clients stay thin.
 import json
 import textwrap
 from datetime import datetime
-from typing import Annotated, Literal, TypeAlias
+from typing import Annotated, Any, Literal, Self, TypeAlias
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
+from groot.agent.made import SAVE_TOOL_WITH_ACCESS
+from groot.domain.attachments import MAX_FILES, WITHOUT_WORDS, Attachment
+from groot.domain.permissions import MAY_BE_APPROVED
 from groot.domain.screen import ScreenCapture
 from groot.domain.timing import VoiceStage
 from groot.storage.actions import PendingAction
@@ -22,6 +25,8 @@ class UserMessage(BaseModel):
     client: str = Field(default="unknown", pattern=r"^[a-z0-9_-]{1,32}$")
     # The front window, sent only when the user pressed the screen hotkey.
     screen: ScreenCapture | None = None
+    # Files and pictures the user sent with it, which may come without a word.
+    attachments: list[Attachment] = Field(default=[], max_length=MAX_FILES)
     # Whether the client can type into the user's focused field.
     can_fill: bool = False
     # Whether the client can do steps on the user's Mac while they watch.
@@ -33,6 +38,9 @@ class UserMessage(BaseModel):
     # Heard over an open microphone without Groot's name: it may be meant for
     # someone else, and then gets no reply.
     overhearing: bool = False
+    # Heard over an open microphone with Voice ID on: it asks, and is never a yes to
+    # a change others will see, which then waits for a click.
+    asks_only: bool = False
     # Said while a task was running, to that task: a stop, a pause, a
     # correction or something to do next. Never starts a task of its own.
     steer: bool = False
@@ -56,6 +64,19 @@ class UserMessage(BaseModel):
     # helper to take the question. Numbers only, for `groot perf`.
     timings: dict[VoiceStage, Annotated[int, Field(ge=0, le=600_000)]] = {}
 
+    @model_validator(mode="before")
+    @classmethod
+    def _without_words(cls, given: Any) -> Any:
+        if isinstance(given, dict) and given.get("attachments"):
+            return given | {"text": str(given.get("text") or "").strip() or WITHOUT_WORDS}
+        return given
+
+    @model_validator(mode="after")
+    def _files_ask(self) -> Self:
+        if self.steer and self.attachments:
+            raise ValueError("files go with a question of their own, not to a running task")
+        return self
+
 
 JobName = Literal[
     "morning_briefing",
@@ -66,6 +87,7 @@ JobName = Literal[
     "learn",
     "skills",
     "made_tools",
+    "scheduled_tasks",
 ]
 
 
@@ -76,7 +98,21 @@ class TimerEvent(BaseModel):
     job: JobName
 
 
-Event: TypeAlias = Annotated[UserMessage | TimerEvent, Field(discriminator="type")]
+class ScheduledTask(BaseModel):
+    """Something the user asked for earlier, whose time has come (core/jobs/scheduled.py)."""
+
+    type: Literal["scheduled_task"] = "scheduled_task"
+    id: str
+    title: str
+    # What to do, as they said it then.
+    task: str
+    # When it was last done, in words.
+    last: str = ""
+    # When it was due, if that is long past.
+    late: str = ""
+
+
+Event: TypeAlias = Annotated[UserMessage | TimerEvent | ScheduledTask, Field(discriminator="type")]
 
 
 AGENT_RUN = "workspace__start_run"
@@ -91,6 +127,8 @@ class Proposal(BaseModel):
     arguments: dict[str, object]
     # Proposed after reading other people's text: worth a closer look.
     tainted: bool = False
+    # Whether the user can say yes to all like it from now on (core/approvals.py).
+    always: bool = False
 
     @classmethod
     def of(cls, action: PendingAction) -> "Proposal":
@@ -100,6 +138,7 @@ class Proposal(BaseModel):
             permission=action.permission.value,
             arguments=action.arguments,
             tainted=action.tainted,
+            always=action.permission in MAY_BE_APPROVED and action.tool != SAVE_TOOL_WITH_ACCESS,
         )
 
     @property

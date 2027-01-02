@@ -91,12 +91,20 @@ class Journal:
         upgrade(self._conn, MIGRATIONS)
 
     def add(
-        self, at: datetime, said: str, answered: str, *, tainted: bool, remember: bool = False
+        self,
+        at: datetime,
+        said: str,
+        answered: str,
+        *,
+        tainted: bool,
+        remember: bool = False,
+        teaches: bool = True,
     ) -> None:
+        """`teaches`: whether the user said it just now, so something may be learned from it."""
         with self._conn:
             self._conn.execute(
-                "INSERT INTO entries (id, at, said, answered, tainted, remember) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO entries (id, at, said, answered, tainted, remember, learned) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (
                     next_id(),
                     at.timestamp(),
@@ -104,6 +112,7 @@ class Journal:
                     _line(answered, ANSWERED_LIMIT),
                     tainted,
                     remember,
+                    not teaches,
                 ),
             )
 

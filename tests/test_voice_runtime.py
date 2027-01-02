@@ -365,6 +365,7 @@ def test_only_words_said_without_the_name_may_be_for_someone_else(device: Device
         ("And Friday?", True),
         ("Groot, and Saturday?", False),
     ]
+    assert not any(request["asks_only"] for request in device.requests)
 
 
 OVERHEARD = {"answer": "", "outcome": "overheard", "speak": False}
@@ -2130,6 +2131,8 @@ def test_a_question_the_nearer_device_refused_is_answered_here(device: Device) -
     # Assert
     asked = [request["text"] for request in device.requests]
     assert asked == ["what is on tomorrow?", "And Friday?"]
+    # With Voice ID on, an open microphone asks and never gives a yes.
+    assert all(request["asks_only"] for request in device.requests)
     assert [how for how, _, _ in device.calls][:2] == ["called", "recognized"]
     assert device.checks[0]
 

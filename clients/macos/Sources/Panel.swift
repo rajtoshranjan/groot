@@ -23,12 +23,13 @@ enum PanelMode {
     /// What became of a reviewed write, or why it couldn't be done.
     case result(title: String, text: String, failed: Bool)
     /// A step on this Mac that needs a yes (Confirm.swift).
-    case confirm(String, clickOnly: Bool)
+    case confirm(String, clickOnly: Bool, allLike: Bool)
     /// A step that goes ahead at the deadline unless the user stops it (Confirm.swift).
     case countdown(String, until: Date)
     case todos
 
     /// The question field sits in the header: asking, and what follows a question.
+    /// So do the files that go with it.
     var hasField: Bool {
         switch self {
         case .ask, .thinking, .answer, .problem: true
@@ -61,13 +62,23 @@ struct Answer {
     let waiting: [Proposal]
 }
 
+/// What the user decided about a write that waited for them.
+enum Decision {
+    case run, reject
+    /// Run it, and from now on whatever is like it, where what is named here is the same.
+    case always(Set<String>)
+}
+
 /// What the user can do from the panel. The helper (App.swift) decides what
 /// each one means; the panel only reports it.
 @MainActor
 struct PanelActions {
     var ask: (_ question: String, _ includeWindow: Bool) -> Void = { _, _ in }
+    var chooseFiles: () -> Void = {}
+    /// A file was let go over the panel.
+    var dropped: () -> Void = {}
     var review: (Proposal) -> Void = { _ in }
-    var decide: (_ proposal: Proposal, _ run: Bool) -> Void = { _, _ in }
+    var decide: (Proposal, Decision) -> Void = { _, _ in }
     var close: () -> Void = {}
 }
 
@@ -82,9 +93,11 @@ final class PanelModel: ObservableObject {
     @Published var focusRequest = 0
     let seedling: SeedlingModel
     let todos = TodoModel()
+    /// What goes with the question being typed.
+    let attachments = Attachments()
     var actions = PanelActions()
     /// Answers the confirmation on screen (Confirm.swift).
-    var confirm: (Bool) -> Void = { _ in }
+    var confirm: (CardAnswer) -> Void = { _ in }
 
     init(seedling: SeedlingModel) {
         self.seedling = seedling
@@ -93,7 +106,7 @@ final class PanelModel: ObservableObject {
     /// Esc: the same as answering no, stopping, or closing, by mode.
     func cancel() {
         switch mode {
-        case .confirm, .countdown: confirm(false)
+        case .confirm, .countdown: confirm(.no)
         case .thinking: break  // Groot's own Esc hotkey stops the answer
         default: actions.close()
         }
@@ -106,10 +119,22 @@ private final class PanelWindow: NSPanel {
     /// Where the top edge stays while the content grows and shrinks.
     var anchor: NSPoint?
     var onCancel: () -> Void = {}
+    /// Takes what was pasted, if it is a file or a picture and there is a question to put it with.
+    var onPaste: (Pasted) -> Bool = { _ in false }
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onCancel() }
+
+    /// ⌘V: Groot has no menu bar whose Edit menu would do it.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if super.performKeyEquivalent(with: event) { return true }
+        guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+            event.charactersIgnoringModifiers == "v"
+        else { return false }
+        if let pasted = Pasted(.general), onPaste(pasted) { return true }
+        return NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: self)
+    }
 
     /// Every resize keeps the panel centred under its anchor, growing down.
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
@@ -140,6 +165,7 @@ final class Panel: NSObject, NSWindowDelegate {
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         window.delegate = self
         window.onCancel = { [weak self] in self?.model.cancel() }
+        window.onPaste = { [weak self] in self?.pasted($0) ?? false }
 
         let surface = NSVisualEffectView()
         surface.material = .popover
@@ -238,6 +264,7 @@ final class Panel: NSObject, NSWindowDelegate {
     func hide() {
         shown += 1
         window.orderOut(nil)
+        model.attachments.clear()
         // After whoever hid it has shown what comes next, if anything.
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
@@ -261,14 +288,15 @@ final class Panel: NSObject, NSWindowDelegate {
         if model.mode.isThinking { window.orderOut(nil) }
     }
 
-    /// Shows a step to confirm; `answer` hears the click.
-    func confirm(_ what: String, clickOnly: Bool, answer: @escaping (Bool) -> Void) {
+    /// Shows a step to confirm; `answer` hears the click. `allLike`: whether it offers a
+    /// yes to all like it.
+    func confirm(_ what: String, clickOnly: Bool, allLike: Bool, answer: @escaping (CardAnswer) -> Void) {
         model.confirm = answer
-        show(.confirm(what, clickOnly: clickOnly), focus: false)
+        show(.confirm(what, clickOnly: clickOnly, allLike: allLike), focus: false)
     }
 
     /// Shows a step that runs at `deadline` unless stopped; `answer` hears the click.
-    func countdown(_ what: String, until deadline: Date, answer: @escaping (Bool) -> Void) {
+    func countdown(_ what: String, until deadline: Date, answer: @escaping (CardAnswer) -> Void) {
         model.confirm = answer
         show(.countdown(what, until: deadline), focus: false)
     }
@@ -283,7 +311,74 @@ final class Panel: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        if model.mode.closesOnBlur { hide() }
+        guard model.mode.closesOnBlur, !isChoosing else { return }
+        // The click that took the keyboard may be the start of dragging a file here.
+        if model.mode.hasField, NSEvent.pressedMouseButtons & 1 == 1 { hideOnceLetGo() } else { hide() }
+    }
+
+    /// Hides it when the mouse button is let go, unless something was dropped on it.
+    private func hideOnceLetGo() {
+        let generation = shown
+        Task {
+            while NSEvent.pressedMouseButtons & 1 == 1 { try? await Task.sleep(for: .milliseconds(50)) }
+            // A drop arrives just after.
+            try? await Task.sleep(for: .milliseconds(150))
+            if shown == generation, window.isVisible, !window.isKeyWindow { hide() }
+        }
+    }
+
+    // MARK: Files
+
+    /// The panel stays while the user looks for a file.
+    private var isChoosing = false
+
+    func chooseFiles() {
+        guard !isChoosing else { return }
+        isChoosing = true
+        let chooser = NSOpenPanel()
+        chooser.allowsMultipleSelection = true
+        chooser.canChooseDirectories = false
+        chooser.message = "Choose files or pictures to send with your question."
+        chooser.prompt = "Add"
+        chooser.level = .modalPanel
+        // The one time the helper comes to the front: a chooser takes no typing otherwise.
+        let before = NSWorkspace.shared.frontmostApplication
+        NSApp.activate(ignoringOtherApps: true)
+        chooser.begin { [weak self] answer in
+            let chosen = answer == .OK ? chooser.urls : []
+            Task { @MainActor in await self?.chose(chosen, before: before) }
+        }
+    }
+
+    /// The app that was in front is again, so a fill still lands there, and the panel has
+    /// the keyboard.
+    private func chose(_ files: [URL], before: NSRunningApplication?) async {
+        before?.activate()
+        try? await Task.sleep(for: .milliseconds(200))
+        defer { isChoosing = false }
+        // Esc may have closed it, or an answer come, meanwhile.
+        guard window.isVisible, model.mode.hasField, !model.mode.isThinking else { return }
+        model.attachments.add(files)
+        takeKeyboard()
+    }
+
+    /// Something was dropped on the panel: the question goes on.
+    func dropped() { takeKeyboard() }
+
+    private func pasted(_ pasted: Pasted) -> Bool {
+        guard model.mode.hasField, !model.mode.isThinking else { return false }
+        switch pasted {
+        case .files(let files): model.attachments.add(files)
+        case .picture(let data): model.attachments.add(picture: data)
+        }
+        return true
+    }
+
+    /// Back to typing, and no message fades now.
+    private func takeKeyboard() {
+        shown += 1
+        window.makeKeyAndOrderFront(nil)
+        model.focusRequest += 1
     }
 
     /// A fifth of the way down the screen the pointer is on, centred.

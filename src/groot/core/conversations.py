@@ -87,6 +87,9 @@ class Carried(BaseModel):
     read_untrusted: bool
     said: tuple[str, ...]
     now_from: int
+    # None, from a device that doesn't say: then none of them stands for a yes.
+    unsure: tuple[int, ...] | None = None
+    done: tuple[str, ...] = ()
     addresses: Addresses = Addresses()
     notes: tuple[str, ...]
     past: tuple[Note, ...]
@@ -371,6 +374,8 @@ class Conversations:
             read_untrusted=conversation.state.read_untrusted,
             said=tuple(conversation.state.said),
             now_from=conversation.state.now_from,
+            unsure=tuple(sorted(conversation.state.unsure)),
+            done=tuple(sorted(conversation.state.done)),
             addresses=conversation.state.addresses,
             notes=tuple(conversation.notes),
             past=tuple(conversation.past),

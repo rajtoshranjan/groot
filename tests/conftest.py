@@ -197,8 +197,11 @@ class ScriptedSession(LLMSession):
     def resume(self, transcript: Sequence[dict[str, Any]]) -> None:
         self.messages = list(transcript)
 
-    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
+    def add_user_text(
+        self, text: str, image: ImageInput | None = None, files: Sequence[ImageInput] = ()
+    ) -> None:
         self.messages.append({"user": text})
+        self._provider.user_files.append(list(files))
         self._provider.asked_in.append(self)
         self._provider.user_texts.append(text)
         self._provider.user_images.append(image)
@@ -249,6 +252,7 @@ class ScriptedProvider(BaseLLMProvider):
         self.tools: list[ToolSpec] = []
         self.user_texts: list[str] = []
         self.user_images: list[ImageInput | None] = []
+        self.user_files: list[list[ImageInput]] = []
         self.outcomes: list[ToolOutcome] = []
         self.efforts: list[Effort | None] = []
         # Replies of another model it was told of.
@@ -278,7 +282,7 @@ class ScriptedProvider(BaseLLMProvider):
     ) -> StructuredResult:
         self.systems.append(system)
         self.prompts.append(prompt)
-        answer = self.structured.pop(0)
+        answer = self.structured.pop(0) if self.structured else LLMError("no answer was scripted")
         if isinstance(answer, LLMError):
             raise answer
         return StructuredResult(data=answer, usage=Usage(50, 10))

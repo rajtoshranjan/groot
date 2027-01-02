@@ -96,7 +96,7 @@ others take it up by themselves; Groot starts again there for a second or two, o
 
 ## The master
 
-Some things must happen once: ringing a reminder, the morning briefing, the timers of made tools, answering
+Some things must happen once: ringing a reminder, the morning briefing, [scheduled tasks](scheduled-tasks.md), the timers of made tools, answering
 on Discord, renewing a sign-in. One of your devices does them, and is the **master** for the time being. It
 is no different from the others, and it isn't needed for a question, a change or a job elsewhere.
 
@@ -119,7 +119,7 @@ that is often on by itself can have its own too: `groot chatgpt-login --here`, `
 key, and Google, need none of this. Nor does a phone with such a model among the [backup models](setup.md#choose-a-model): it
 answers with that one meanwhile.
 
-Some of what happens once waits for a computer: the morning briefing (it comes that day, once one is on), heads-ups and mail alerts, the timers of made
+Some of what happens once waits for a computer: the morning briefing (it comes that day, once one is on), heads-ups and mail alerts, scheduled tasks, the timers of made
 tools, answering on Discord, and learning from what you said. Reminders and timed to-dos ring on the phone.
 
 ### Who shows it

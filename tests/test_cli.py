@@ -13,12 +13,14 @@ from groot import client
 from groot.cli import (
     _parser,
     _worth_logging,
+    cmd_approvals,
     cmd_ask,
     cmd_board,
     cmd_client_settings,
     cmd_confirm,
     cmd_devices,
     cmd_reminders,
+    cmd_schedules,
     cmd_settings,
     cmd_skills,
     cmd_tasks,
@@ -130,9 +132,9 @@ SKILLS = {
 class Service:
     """Stands in for the running service and keeps what was asked of it."""
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, reminders: object = None) -> None:
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, to_come: object = None) -> None:
         self.asked: list[tuple[str, str, object]] = []
-        self._reminders = reminders
+        self._to_come = to_come
         monkeypatch.setattr(client, "request", self._request)
 
     def _request(
@@ -141,8 +143,8 @@ class Service:
         if (method, path) == ("GET", "/tools"):
             gone = {"id": "e5f6a7b8", "name": "dice", "purpose": "Rolls a die."}
             return {"tools": [RATE_TOOL], "deleted": [gone], "why_not": ""}
-        if (method, path) == ("GET", "/reminders"):
-            return self._reminders
+        if method == "GET" and path in ("/reminders", "/schedules"):
+            return self._to_come
         if (method, path) == ("GET", "/skills"):
             return SKILLS
         self.asked.append((method, path, payload))
@@ -473,6 +475,76 @@ def test_reminders_are_listed_with_when_they_repeat(
     ]
 
 
+def test_what_is_scheduled_is_listed_with_how_it_went(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    usual = {"running": False, "paused": False, "last": "", "last_at": None, "task": "Look"}
+    at = "2027-01-04T08:00:00+05:30"
+    often = {
+        "id": "t1",
+        "title": "Mail",
+        "next": "Mon 04 Jan 2027 08:00",
+        "repeats": "every weekday at 08:00",
+        "last": "failed",
+        "last_at": at,
+    }
+    over = {"id": "t3", "title": "Numbers", "last": "ok", "last_at": at}
+    Service(
+        monkeypatch,
+        {
+            "scheduled": [
+                usual | often,
+                usual | {"id": "t2", "title": "News", "next": "-", "paused": True},
+            ],
+            "over": [usual | over, usual | {"id": "t4", "title": "Report"}],
+        },
+    )
+
+    # Act
+    cmd_schedules(settings, _parser().parse_args(["schedules"]))
+
+    # Assert
+    assert capsys.readouterr().out.splitlines() == [
+        "[t1] Mail  (Mon 04 Jan 2027 08:00, then every weekday at 08:00)",
+        "    Look",
+        "    Last time, Mon 04 Jan 08:00: it didn't work.",
+        "[t2] News  (paused)",
+        "    Look",
+        "Lately:",
+        "[t3] Numbers  (done, Mon 04 Jan 08:00)",
+        "[t4] Report  (cut off)",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("action", "asked", "said"),
+    [
+        ("run", ("POST", "/schedules/t1/run", None), "Doing it now."),
+        ("pause", ("POST", "/schedules/t1/pause", None), "Done."),
+        ("resume", ("POST", "/schedules/t1/resume", None), "Done."),
+        ("cancel", ("DELETE", "/schedules/t1", None), "Cancelled."),
+    ],
+)
+def test_what_is_scheduled_is_changed(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    action: str,
+    asked: tuple[str, str, None],
+    said: str,
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+
+    # Act
+    cmd_schedules(settings, _parser().parse_args(["schedules", action, "t1"]))
+
+    # Assert
+    assert service.asked == [asked]
+    assert capsys.readouterr().out == f"{said}\n"
+
+
 def test_a_reminder_is_cancelled(
     settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -542,6 +614,76 @@ def test_confirm_for_the_helper_keeps_every_line_of_the_result(
     # Assert
     assert json.loads(capsys.readouterr().out)["output"] == "first\nsecond"
     assert service.asked == [("POST", "/actions/p1/confirm", None)]
+
+
+@pytest.mark.parametrize(
+    ("flags", "payload"),
+    [
+        (["--always"], {"always": {"same": None}}),
+        (["--always", "--same", "to", "--same", "cc"], {"always": {"same": ["to", "cc"]}}),
+        (["--always", "--same", ""], {"always": {"same": []}}),
+    ],
+)
+def test_a_yes_to_all_like_it_says_what_stays_the_same(
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    flags: list[str],
+    payload: dict[str, object],
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+
+    # Act
+    cmd_confirm(settings, _parser().parse_args(["confirm", "p1", "--json", *flags]))
+
+    # Assert
+    assert service.asked == [("POST", "/actions/p1/confirm", payload)]
+
+
+def test_what_is_always_allowed_is_listed_with_its_limits(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Arrange
+    rules = [
+        {
+            "id": "r1",
+            "title": "Send email",
+            "same": {"to": "a@example.com", "cc": ""},
+            "used": 2,
+            "off": "",
+        },
+        {"id": "r2", "title": "Old tool", "same": {}, "used": 0, "off": "Its server is off."},
+    ]
+    listing = {"rules": rules, "tools": []}
+    monkeypatch.setattr(client, "request", lambda *a, **k: listing)
+
+    # Act
+    cmd_approvals(settings, _parser().parse_args(["approvals"]))
+
+    # Assert
+    assert capsys.readouterr().out.splitlines() == [
+        "[r1] Send email, only with to a@example.com, cc left out  (ran 2 times lately)",
+        "[r2] Old tool, whatever it says",
+        "    Does nothing now. Its server is off.",
+    ]
+
+
+def test_a_tool_is_always_allowed_from_the_terminal(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    service = Service(monkeypatch)
+    words = ["approvals", "add", "rules__send_email", "--same", "to=a@example.com"]
+
+    # Act
+    cmd_approvals(settings, _parser().parse_args(words))
+    cmd_approvals(settings, _parser().parse_args(["approvals", "remove", "r1"]))
+
+    # Assert
+    assert service.asked == [
+        ("POST", "/approvals", {"tool": "rules__send_email", "same": {"to": "a@example.com"}}),
+        ("DELETE", "/approvals/r1", None),
+    ]
 
 
 BOARD = {

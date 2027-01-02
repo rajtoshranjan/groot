@@ -7,7 +7,6 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.OpenableColumns
 import android.text.format.Formatter
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.BackHandler
@@ -138,10 +137,7 @@ class WorkspaceModel(private val app: GrootApp) : ReportingModel() {
     }
 
     private fun copy(uri: Uri, folder: File): File {
-        val named = app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { if (it.moveToFirst()) it.getString(0) else null }
-        // Another app says what it is called: only its last part is a name.
-        val name = File(named ?: "file").name.ifEmpty { "file" }
+        val name = app.nameOf(uri)
         val place = generateSequence(0) { it + 1 }.map { File(folder, "$it/$name") }.first { !it.exists() }
         place.parentFile?.mkdirs()
         app.contentResolver.openInputStream(uri)!!.use { from -> place.outputStream().use(from::copyTo) }

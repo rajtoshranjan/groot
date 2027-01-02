@@ -292,9 +292,9 @@ box: the steps go to the helper over loopback only.
 - **Only while it's answering you.** The helper accepts steps only between
   sending your question and getting the answer. Typed `groot ask` in a terminal
   can't act on the Mac.
-- **It asks before anything that counts.** Before clicking a button such as
-  Send, Post, Pay, Buy, Place order, Delete, Confirm or Shut Down (or dragging
-  from or onto one in the same window), or pressing Return in
+- **It asks before anything that counts, unless you told it to.** Before clicking a
+  button such as Send, Post, Pay, Buy, Place order, Delete, Confirm or Shut Down
+  (or dragging from or onto one in the same window), or pressing Return in
   Messages, Mail, Slack, WhatsApp, Telegram, Discord, Teams or Signal, Groot
   says what it's about to do and shows it in the Groot panel with **Do it** /
   **Stop**. This rule lives in
@@ -302,6 +302,21 @@ box: the steps go to the helper over loopback only.
   the model out of it. The model is also told to ask before anything that
   sends, buys, books, deletes or shares, which covers web apps the rule can't
   recognise.
+- **What you told it to do needs no second yes.** "Message Sam that I'm late" sends the
+  message. Before such a step the service checks it against your own words alone,
+  in a request that never sees the screen ([how](approvals.md#how-it-knows-that-you-told-it-to)),
+  and the helper takes that as a yes:
+
+  | The step | You typed it, held the key or said Groot's name | The open microphone heard it | With Voice ID on, the open microphone heard it |
+  | --- | --- | --- | --- |
+  | Send, post | Goes ahead | Goes ahead | Asks |
+  | Delete, shut down | Goes ahead | Asks | Asks |
+  | Pay, buy | Asks | Asks | Asks |
+
+  Turn it off with **Do what I ask without asking again** in Settings → Approvals.
+- **Yes to all like this.** The card's third button covers every step of that kind in
+  that window, for a task that sends or deletes many things. Anything else you say, a no to
+  a card, or Esc ends it. There is none for paying, and it is only ever a click.
 - **Answer in your own words.** Once Groot has finished asking, it listens. You
   don't need to hold ⌥/. With [Voice ID](voice.md#voice-id) on, click **Do it**
   to approve. Spoken approvals below apply only with Voice ID off. Anyone can
@@ -322,13 +337,12 @@ box: the steps go to the helper over loopback only.
   comes first closes the card. The microphone listens only while that card is
   open, so nothing said later can answer it or a later card.
 - **You're asked once.** A yes to Groot's question covers the step right after
-  it, so the helper doesn't ask again. If you tell Groot to send what is already
+  it, so the helper doesn't ask again. And if you tell Groot to send what is already
   on the screen ("submit it", "press enter, send it"), that is your yes and there
   is no card. This holds for one step, for sending only, in the window you were
   in, and only while nothing has changed since: if Groot types, clicks something
-  else or switches window first, it asks. A no, a change or anything else you say
-  to the task ends it too. Paying, booking, deleting and shutting down always
-  ask. In a conversation, where the open microphone hears other people too, your
+  else or switches window first, this yes is over. A no, a change or anything else you say
+  to the task ends it too. In a conversation, where the open microphone hears other people too, your
   words count this way if you say Groot's name, or if the cursor is in a message
   Groot wrote in the last three minutes and nobody has changed since. In an app
   that doesn't show Groot what its fields hold, say Groot's name.

@@ -26,8 +26,10 @@ object Moments {
 
     /** The times in lists of Groot's own, "Fri 18 Dec 2026 18:00": "Today, 18:00" or
      * "Fri 18 Dec, 18:00", with the year only when it isn't this one. */
-    fun listed(text: String, now: LocalDateTime = LocalDateTime.now()): String {
-        val at = attempt { LocalDateTime.parse(text, LISTED) } ?: return text
+    fun listed(text: String, now: LocalDateTime = LocalDateTime.now()): String =
+        attempt { LocalDateTime.parse(text, LISTED) }?.let { listed(it, now) } ?: text
+
+    fun listed(at: LocalDateTime, now: LocalDateTime = LocalDateTime.now()): String {
         near(at.toLocalDate(), now.toLocalDate())?.let { return "$it, ${time(at)}" }
         return write(at, if (at.year == now.year) "EEE d MMM, HH:mm" else "EEE d MMM yyyy, HH:mm")
     }
@@ -41,7 +43,15 @@ object Moments {
         if (at.toLocalDate() == today) time(at) else write(at, "d MMM, HH:mm")
 
     /** "30 Jan 2026", for a day as 2026-01-30. */
-    fun date(text: String): String? = attempt { LocalDate.parse(text) }?.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+    fun date(text: String): String? = attempt { LocalDate.parse(text) }?.let(::date)
+
+    fun date(at: LocalDate): String = at.format(DateTimeFormatter.ofPattern("d MMM yyyy"))
+
+    /** How something repeats: "Every weekday at 11:00, until 30 Jan 2026". */
+    fun rhythm(repeats: String?, until: String?): String? = repeats?.let { words ->
+        val last = until?.let(::date)
+        words.replaceFirstChar(Char::uppercase) + if (last == null) "" else ", until $last"
+    }
 
     fun time(at: LocalDateTime): String = write(at, "HH:mm")
 

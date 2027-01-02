@@ -205,6 +205,10 @@ def cmd_quiet_hours(settings: Settings, _: argparse.Namespace) -> None:
 
 
 def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
+    if not args.question and not args.file:
+        raise GrootError("ask something, or send a file with --file")
+    if args.file and args.steer:
+        raise GrootError("files go with a question of their own, not with --steer")
     event: dict[str, object] = {
         "text": args.question,
         "client": args.client,
@@ -219,6 +223,8 @@ def cmd_ask(settings: Settings, args: argparse.Namespace) -> None:
         event["device"] = client.device_id(settings)
     if args.screen:
         event["screen"] = client.take_screen(args.screen)
+    if args.file:
+        event["attachments"] = client.read_files(args.file)
     body = _ask(settings, event, as_json=args.json)
     if args.timing and not args.json:
         from groot.core.performance import one_line
@@ -296,10 +302,12 @@ def cmd_history(settings: Settings, args: argparse.Namespace) -> None:
     for entry in entries:
         at = datetime.fromisoformat(entry["at"]).astimezone(settings.tz)
         what = entry["what"]
-        if entry.get("failed"):
-            what += " (you confirmed, but it failed)"
-        elif entry["confirmed"]:
-            what += " (you confirmed)"
+        why = {"asked": "as you asked", "rule": "always allowed"}.get(entry["allowed"], "")
+        why = why or ("you confirmed" if entry["confirmed"] else "")
+        if entry["failed"]:
+            what += f" ({why}, but it failed)"
+        elif why:
+            what += f" ({why})"
         detail = f": {entry['detail']}" if entry["detail"] else ""
         print(f"{at:%a %d %b %H:%M}  {what}{detail}")
 
@@ -378,9 +386,11 @@ def cmd_actions(settings: Settings, args: argparse.Namespace) -> None:
 
 
 def cmd_confirm(settings: Settings, args: argparse.Namespace) -> None:
+    # `--same ""`: nothing has to.
+    same = None if args.same is None else [name for name in args.same if name]
     if args.json:
         # For the helper, which has already shown it in full and asked.
-        outcome = client.confirm(settings, args.action_id)
+        outcome = client.confirm(settings, args.action_id, always=args.always, same=same)
         print(json.dumps(outcome))
         return
     proposals: list[dict[str, Any]] = client.request(settings, "GET", "/actions")
@@ -388,11 +398,62 @@ def cmd_confirm(settings: Settings, args: argparse.Namespace) -> None:
     if proposal is None:
         raise GrootError(f"no pending action {args.action_id!r}; see `groot actions`")
     _print_proposal(proposal)
-    if not args.yes and input("\nRun exactly this? [y/N] ").strip().lower() != "y":
+    asking = "Run exactly this?"
+    if args.always:
+        offer = client.request(
+            settings, "GET", f"/approvals/offer/{quote(args.action_id, safe='')}"
+        )
+        kept = [
+            limit
+            for limit in offer["limits"]
+            if limit["fixed"] or (limit["suggested"] if same is None else limit["name"] in same)
+        ]
+        print(f"\nAlways allowed from now on: {offer['title']}{_only_with(kept)}")
+        asking = "Run this, and all like it without asking?"
+    if not args.yes and input(f"\n{asking} [y/N] ").strip().lower() != "y":
         print("Not run. It stays pending until it expires.")
         return
-    outcome = client.confirm(settings, args.action_id)
+    outcome = client.confirm(settings, args.action_id, always=args.always, same=same)
     print(f"{outcome['status']}: {outcome['output']}")
+
+
+def _only_with(limits: list[dict[str, Any]]) -> str:
+    parts = [f"{one['name']} {one['value'] or 'left out'}" for one in limits]
+    return f", only with {', '.join(parts)}" if parts else ", whatever it says"
+
+
+def cmd_approvals(settings: Settings, args: argparse.Namespace) -> None:
+    """What you always allow: listed, added or removed."""
+    if args.action == "add":
+        same = dict(part.partition("=")[::2] for part in args.same or ())
+        client.request(settings, "POST", "/approvals", {"tool": args.tool, "same": same})
+        print("Allowed from now on.")
+        return
+    if args.action == "remove":
+        client.request(settings, "DELETE", f"/approvals/{quote(args.rule, safe='')}")
+        print("Removed: it waits for your yes again.")
+        return
+    if args.action == "offer":
+        offer = client.request(
+            settings, "GET", f"/approvals/offer/{quote(args.action_id, safe='')}"
+        )
+        print(json.dumps(offer))
+        return
+    listing = client.request(settings, "GET", "/approvals")
+    if args.json:
+        print(json.dumps(listing))
+        return
+    if not listing["rules"]:
+        print("You always allow nothing yet: `groot confirm <id> --always`, or add a tool:")
+        for tool in listing["tools"]:
+            needs = f" (for a given {' or '.join(tool['needs'])})" if tool["needs"] else ""
+            print(f"  {tool['tool']}{needs}")
+    for rule in listing["rules"]:
+        limits = [{"name": name, "value": value} for name, value in rule["same"].items()]
+        used = f"  (ran {rule['used']} times lately)" if rule["used"] else ""
+        print(f"[{rule['id']}] {rule['title']}{_only_with(limits)}{used}")
+        if rule["off"]:
+            print(f"    Does nothing now. {rule['off']}")
 
 
 def cmd_reject(settings: Settings, args: argparse.Namespace) -> None:
@@ -436,6 +497,43 @@ def cmd_reminders(settings: Settings, args: argparse.Namespace) -> None:
         repeats = f", then {reminder['repeats']}" if "repeats" in reminder else ""
         until = f" until {reminder['until']}" if "until" in reminder else ""
         print(f"[{reminder['id']}] {reminder['text']}  ({reminder['at']}{repeats}{until})")
+
+
+_WENT = {"ok": "done", "stopped": "you stopped it", "failed": "it didn't work", "": "cut off"}
+
+
+def cmd_schedules(settings: Settings, args: argparse.Namespace) -> None:
+    """What you asked Groot to do later; setting one is a matter of asking."""
+    if args.action is not None:
+        method = "DELETE" if args.action == "cancel" else "POST"
+        how = "" if args.action == "cancel" else f"/{args.action}"
+        client.request(settings, method, f"/schedules/{quote(args.task_id, safe='')}{how}")
+        print({"run": "Doing it now.", "cancel": "Cancelled."}.get(args.action, "Done."))
+        return
+    listing: dict[str, list[dict[str, Any]]] = client.request(settings, "GET", "/schedules")
+    if args.json:
+        print(json.dumps(listing))
+        return
+    if not listing["scheduled"]:
+        print("Nothing scheduled. Ask Groot: “every weekday at 8, tell me …”.")
+    for task in listing["scheduled"]:
+        repeats = f", then {task['repeats']}" if "repeats" in task else ""
+        until = f" until {task['until']}" if "until" in task else ""
+        state = "now" if task["running"] else "paused" if task["paused"] else task["next"]
+        print(f"[{task['id']}] {task['title']}  ({state}{repeats}{until})")
+        print(f"    {task['task']}")
+        if task["last_at"]:
+            print(f"    Last time, {_moment(task['last_at'])}: {_WENT[task['last']]}.")
+    if listing["over"]:
+        print("Lately:")
+    for task in listing["over"]:
+        went = "now" if task["running"] else _WENT[task["last"]]
+        at = f", {_moment(task['last_at'])}" if task["last_at"] else ""
+        print(f"[{task['id']}] {task['title']}  ({went}{at})")
+
+
+def _moment(stamp: str) -> str:
+    return f"{datetime.fromisoformat(stamp):%a %d %b %H:%M}"
 
 
 def cmd_tasks(settings: Settings, args: argparse.Namespace) -> None:
@@ -1631,11 +1729,17 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("quiet-hours", help="what still arrives during your quiet hours")
 
     ask = sub.add_parser("ask", help="ask a question")
-    ask.add_argument("question")
+    ask.add_argument("question", nargs="?", default="")
     ask.add_argument("--client", default="cli", help="who is asking, for the request log")
     ask.add_argument("--speak", action="store_true", help="also say the answer aloud")
     ask.add_argument(
         "--screen", type=Path, help="a front-window capture from the helper (deleted after reading)"
+    )
+    ask.add_argument(
+        "--file",
+        type=Path,
+        action="append",
+        help="a picture or file to send along; again for another",
     )
     ask.add_argument("--fill", action="store_true", help="the client can type into a field")
     ask.add_argument(
@@ -1686,8 +1790,34 @@ def _parser() -> argparse.ArgumentParser:
     confirm.add_argument(
         "--json", action="store_true", help="run it at once and print the outcome, for the helper"
     )
+    confirm.add_argument(
+        "--always", action="store_true", help="and run all like it from now on without asking"
+    )
+    confirm.add_argument(
+        "--same",
+        action="append",
+        metavar="NAME",
+        help="with --always: what has to stay as it is in this one (may be repeated)",
+    )
     reject = sub.add_parser("reject", help="drop a pending write")
     reject.add_argument("action_id")
+    approvals = sub.add_parser("approvals", help="what you always allow, without a click")
+    approvals.add_argument("--json", action="store_true", help="machine-readable, for the apps")
+    approvals_sub = approvals.add_subparsers(dest="action")
+    approvals_add = approvals_sub.add_parser("add", help="always allow a tool")
+    approvals_add.add_argument("tool", help="its name, such as rules__create_event")
+    approvals_add.add_argument(
+        "--same",
+        action="append",
+        metavar="NAME=VALUE",
+        help="only when it is given this (may be repeated)",
+    )
+    approvals_remove = approvals_sub.add_parser("remove", help="ask about it again")
+    approvals_remove.add_argument("rule", help="its id")
+    approvals_offer = approvals_sub.add_parser(
+        "offer", help="what could stay the same in all like a pending one, as JSON (the apps)"
+    )
+    approvals_offer.add_argument("action_id")
     todos = sub.add_parser("todos", help="list your open to-dos")
     todos.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     reminders = sub.add_parser("reminders", help="your reminders still to come")
@@ -1699,6 +1829,16 @@ def _parser() -> argparse.ArgumentParser:
         "ring", help="say what is due, unless another device does (a phone's alarm)"
     )
     reminders_sub.add_parser("next", help="when a reminder or a to-do is next due (for a phone)")
+    schedules = sub.add_parser("schedules", help="what you asked Groot to do later, by itself")
+    schedules.add_argument("--json", action="store_true", help="machine-readable, for the helper")
+    schedules_sub = schedules.add_subparsers(dest="action")
+    for action, about in (
+        ("run", "do one now as well"),
+        ("pause", "leave one out until you resume it"),
+        ("resume", "have a paused one go on"),
+        ("cancel", "cancel one, and all its repeats"),
+    ):
+        schedules_sub.add_parser(action, help=about).add_argument("task_id")
     tasks = sub.add_parser("tasks", help="queued, running and recent tasks, with notes")
     tasks.add_argument("--json", action="store_true", help="machine-readable, for the helper")
     tasks_sub = tasks.add_subparsers(dest="action")
@@ -1970,9 +2110,11 @@ COMMANDS: dict[str, Callable[[Settings, argparse.Namespace], None]] = {
     "client-settings": cmd_client_settings,
     "actions": cmd_actions,
     "confirm": cmd_confirm,
+    "approvals": cmd_approvals,
     "reject": cmd_reject,
     "todos": cmd_todos,
     "reminders": cmd_reminders,
+    "schedules": cmd_schedules,
     "tasks": cmd_tasks,
     "todo-done": cmd_todo_done,
     "memory": cmd_memory,

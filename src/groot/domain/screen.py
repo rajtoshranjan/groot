@@ -13,6 +13,8 @@ TEXT_LIMIT = 20_000
 UNCHANGED = "The screen didn't change."
 # What it adds when the field it typed into doesn't hold the text.
 NOT_SHOWN = "The field doesn't show the typed text"
+# How it answers a step to confirm that the user had already ordered: no card was shown.
+ALREADY_TOLD = "The user already told you to: go ahead."
 # What it adds when an app it opened has nothing on the screen.
 NO_WINDOW = "It shows no window yet"
 # The longest closing line a step may carry, in characters.

@@ -22,6 +22,7 @@ import aiohttp
 import discord
 from discord import app_commands
 
+from groot.domain.attachments import FILE_BYTES, MAX_FILES, Attachment
 from groot.errors import ChatError
 from groot.integrations.discord.account import REFUSED_TOKEN, TEAM_OWNED, not_invited
 from groot.integrations.discord.text import exactly, pieces, without_links
@@ -46,7 +47,12 @@ class Listener(Protocol):
     """Who the bot passes on to what the user does in the chat."""
 
     async def heard(
-        self, text: str, *, about: str | None = None, sent_at: datetime | None = None
+        self,
+        text: str,
+        *,
+        files: Sequence[Attachment] = (),
+        about: str | None = None,
+        sent_at: datetime | None = None,
     ) -> None: ...
 
     async def decide(self, action_id: str, *, run: bool) -> str: ...
@@ -291,8 +297,11 @@ class _Client(discord.Client):
         sent_at: datetime | None = None,
     ) -> None:
         text = message.content.strip()
-        if not text:
-            await self._say("I can only read text here, so I couldn't open that.")
+        files = await self._files(message)
+        if not text and not files:
+            # It was said why, or there is nothing Groot can look at: a sticker, a poll.
+            if not message.attachments:
+                await self._say("I can read text, files and pictures here, but not that.")
             return
         # What they chose to reply to, or else the notification right above.
         chosen = message.reference.resolved if message.reference else None
@@ -300,8 +309,27 @@ class _Client(discord.Client):
             above = chosen if chosen.author == self.user else None
         async with self._typing():
             await self._listener.heard(
-                text, about=above.content if above else None, sent_at=sent_at
+                text, files=files, about=above.content if above else None, sent_at=sent_at
             )
+
+    async def _files(self, message: discord.Message) -> list[Attachment]:
+        """What came with a message. The user is told what was left out, and why."""
+        files: list[Attachment] = []
+        left_out: list[str] = []
+        if len(message.attachments) > MAX_FILES:
+            left_out.append(f"I only looked at the first {MAX_FILES}.")
+        for sent in message.attachments[:MAX_FILES]:
+            if sent.size > FILE_BYTES:
+                most = FILE_BYTES // 1_000_000
+                left_out.append(f"“{sent.filename}” is too large for me: {most} MB at most.")
+                continue
+            try:
+                files.append(Attachment.of(sent.filename, await sent.read()))
+            except _FAILURES:
+                left_out.append(f"I couldn't get “{sent.filename}” from Discord.")
+        if left_out:
+            await self._say("\n".join(left_out))
+        return files
 
     async def on_interaction(self, interaction: discord.Interaction) -> None:
         """A press of Run or Cancel, also on what was offered before Groot restarted."""

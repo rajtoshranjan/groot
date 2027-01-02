@@ -242,18 +242,40 @@ def test_cli_prints_one_line_per_entry(
             "what": "Set a reminder",
             "detail": "call the bank",
             "confirmed": False,
+            "failed": False,
+            "allowed": "",
         },
         {
             "at": "2026-12-10T10:00:00+05:30",
             "what": "Added a hold",
             "detail": "Focus",
             "confirmed": True,
+            "failed": False,
+            "allowed": "",
+        },
+        {
+            "at": "2026-12-10T10:30:00+05:30",
+            "what": "Changed an event",
+            "detail": "1:1",
+            "confirmed": False,
+            "failed": False,
+            "allowed": "asked",
+        },
+        {
+            "at": "2026-12-10T10:45:00+05:30",
+            "what": "Sent an email",
+            "detail": "Notes",
+            "confirmed": False,
+            "failed": True,
+            "allowed": "rule",
         },
         {
             "at": "2026-12-10T11:00:00+05:30",
             "what": "Typed into a field",
             "detail": "",
             "confirmed": False,
+            "failed": False,
+            "allowed": "",
         },
         {
             "at": "2026-12-10T12:00:00+05:30",
@@ -261,6 +283,7 @@ def test_cli_prints_one_line_per_entry(
             "detail": "Standup",
             "confirmed": True,
             "failed": True,
+            "allowed": "",
         },
     ]
     monkeypatch.setattr(service_client, "request", lambda *a, **k: entries)
@@ -272,6 +295,8 @@ def test_cli_prints_one_line_per_entry(
     assert capsys.readouterr().out.splitlines() == [
         "Thu 10 Dec 09:05  Set a reminder: call the bank",
         "Thu 10 Dec 10:00  Added a hold (you confirmed): Focus",
+        "Thu 10 Dec 10:30  Changed an event (as you asked): 1:1",
+        "Thu 10 Dec 10:45  Sent an email (always allowed, but it failed): Notes",
         "Thu 10 Dec 11:00  Typed into a field",
         "Thu 10 Dec 12:00  Cancelled an event (you confirmed, but it failed): Standup",
     ]

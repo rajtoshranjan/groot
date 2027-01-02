@@ -278,6 +278,8 @@ _TRANSCRIPT: TypeAdapter[list[_Part]] = TypeAdapter(list[_Part])
 class _Asked:
     text: str
     image: ImageInput | None = None
+    # Pictures the user sent.
+    files: tuple[ImageInput, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -310,8 +312,10 @@ class BackedUpSession(LLMSession):
         self._said: list[_Said] = []
         self._opened: dict[int, _Opened] = {}
 
-    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
-        self._said.append(_Asked(text, image))
+    def add_user_text(
+        self, text: str, image: ImageInput | None = None, files: Sequence[ImageInput] = ()
+    ) -> None:
+        self._said.append(_Asked(text, image, tuple(files)))
         self._drop_old_images()
         # A task goes on with the model that is at it. A new question is for the chosen one.
         self._at = self._lineup.first()
@@ -351,10 +355,9 @@ class BackedUpSession(LLMSession):
         said: list[_User | _Reply | _Results] = []
         for part in self._said:
             match part:
-                case _Asked(text, image):
-                    said.append(
-                        _User(text=text if image is None else f"{PICTURE_ELSEWHERE} {text}")
-                    )
+                case _Asked(text, image, files):
+                    seen = image is not None or files
+                    said.append(_User(text=f"{PICTURE_ELSEWHERE} {text}" if seen else text))
                 case _Done(outcomes):
                     said.append(_Results(results=[_result(outcome) for outcome in outcomes]))
                 case ModelTurn(text=text, tool_calls=calls):
@@ -388,8 +391,8 @@ class BackedUpSession(LLMSession):
         opened.heard = len(self._said)
         for part in missed:
             match part:
-                case _Asked(text, image):
-                    opened.session.add_user_text(text, image)
+                case _Asked(text, image, files):
+                    opened.session.add_user_text(text, image, files)
                 case _Done(outcomes):
                     known = opened.adopted
                     opened.session.add_tool_outcomes(
@@ -433,8 +436,8 @@ def _pictures(part: _Said) -> int:
 
 def _without_pictures(part: _Said) -> _Said:
     match part:
-        case _Asked(text, image) if image is not None:
-            return _Asked(f"{SCREENSHOT_REMOVED} {text}")
+        case _Asked(text, image, files) if image is not None:
+            return _Asked(f"{SCREENSHOT_REMOVED} {text}", files=files)
         case _Done(outcomes):
             return _Done(
                 tuple(

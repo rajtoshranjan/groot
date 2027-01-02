@@ -1,7 +1,7 @@
 """Hold tools: blocks on the assistant-owned calendar, shared with you.
 
-These are writes. The registry marks them reversible_write, so the agent loop
-turns every call into a proposal you must confirm before it runs.
+These are writes. The registry marks them reversible_write, so the agent loop runs
+one only when you told it to, and otherwise proposes it for you to confirm.
 """
 
 from datetime import datetime, timedelta
@@ -26,9 +26,8 @@ def register_hold_tools(server: MCPServer, holds: HoldCalendar, tz: ZoneInfo) ->
     async def create_hold(title: str, start: str, end: str) -> dict[str, Any]:
         """Block time on the assistant's calendar, which the user can see.
 
-        Needs the user's confirmation. `start` and `end` are local ISO 8601
-        date-times with no offset; a hold lasts at most 12 hours and cannot
-        start in the past.
+        `start` and `end` are local ISO 8601 date-times with no offset; a hold
+        lasts at most 12 hours and cannot start in the past.
         """
         clean = truncate(strip_links(title), TITLE_LIMIT)
         if not clean:
@@ -41,7 +40,7 @@ def register_hold_tools(server: MCPServer, holds: HoldCalendar, tz: ZoneInfo) ->
 
     @server.tool()
     async def remove_hold(hold_id: str, current_title: str, current_start: str) -> dict[str, Any]:
-        """Remove a hold Groot created. Needs the user's confirmation.
+        """Remove a hold Groot created.
 
         All three come from list_holds; `current_title` and `current_start`
         (local ISO 8601) show the user which hold it is.

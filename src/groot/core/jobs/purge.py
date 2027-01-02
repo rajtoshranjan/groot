@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from groot.core.jobs.base import JobResult
 from groot.core.sync import Sync
 from groot.storage.actions import ActionStore
+from groot.storage.approvals import ApprovalStore
 from groot.storage.journal import Journal
 from groot.storage.proactive import ProactiveLog
 from groot.storage.trace import NO_TRACE, Trace
@@ -15,7 +16,12 @@ from groot.storage.writes import WriteLog
 from groot.tools.hub import ToolHub
 
 # What servers of Groot's own drop by themselves when asked.
-PURGES = ("toolbox__purge_deleted", "skills__purge_old", "whiteboard__purge_cards")
+PURGES = (
+    "toolbox__purge_deleted",
+    "skills__purge_old",
+    "whiteboard__purge_cards",
+    "schedules__purge_over",
+)
 
 
 class PurgeJob:
@@ -32,6 +38,7 @@ class PurgeJob:
         journal_retention: timedelta = timedelta(days=30),
         hub: ToolHub | None = None,
         sync: Sync | None = None,
+        approvals: ApprovalStore | None = None,
     ) -> None:
         self._log = log
         self._actions = actions
@@ -42,6 +49,7 @@ class PurgeJob:
         self._journal = journal
         self._hub = hub
         self._sync = sync
+        self._approvals = approvals
         # Its answers may repeat mail, so never longer than mail-derived rows.
         self._journal_retention = min(journal_retention, retention)
 
@@ -52,6 +60,8 @@ class PurgeJob:
         # Proposed actions can carry text taken from mail (a hold's title).
         actions = self._actions.purge(cutoff)
         writes = self._writes.purge(cutoff)
+        if self._approvals is not None:
+            self._approvals.purge(cutoff)
         # The conversation trace has its own, shorter, retention.
         self._trace.purge(self._trace_retention)
         if self._journal is not None:

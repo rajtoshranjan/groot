@@ -218,7 +218,8 @@ final class Controller {
         didControl = true
         let action = command["action"] as? String ?? ""
         if action == "confirm" {
-            return ["ok": true, "note": try await confirm(try Self.string(command, "text"))]
+            let ordered = command["ordered"] as? Bool ?? false
+            return ["ok": true, "note": try await confirm(try Self.string(command, "text"), ordered: ordered)]
         }
         panel.stepAside()
         if action == "zoom" {
@@ -1085,7 +1086,7 @@ final class Controller {
         // No objection is no yes: it leaves what they said before as it was.
         if answer != .yes { consent.end() }
         switch answer {
-        case .yes: return "No objection: go ahead."
+        case .yes, .all: return "No objection: go ahead."
         case .no: return "The user stopped it: don't do it and say so."
         case .said(let words): throw CardReply(said: words)
         }
@@ -1093,15 +1094,18 @@ final class Controller {
 
     /// The model asks before a step that commits to something. A yes covers
     /// that step, so its own check doesn't ask again; and when the user's own
-    /// words already told Groot to do it, nothing is asked at all.
-    private func confirm(_ what: String) async throws -> String {
+    /// words already told Groot to do it, nothing is asked at all. `ordered`: the
+    /// service found that they did, and Consent decides whether it counts.
+    private func confirm(_ what: String, ordered: Bool) async throws -> String {
         let commit = Commit(card: what), place = place(in: targetApp)
-        if consent.covers(commit, in: place) { return "The user already told you to: go ahead." }
+        if consent.covers(commit, in: place) || ordered && consent.ordered(commit, in: place) {
+            return "The user already told you to: go ahead."
+        }
         let answer = await ask(what, for: commit)
         try checkActive()
         consent.answered(answer, to: commit, in: place)
         switch answer {
-        case .yes: return "The user said yes: go ahead."
+        case .yes, .all: return "The user said yes: go ahead."
         case .no: return "The user said no: stop and tell them."
         case .said(let words): throw CardReply(said: words)
         }
@@ -1535,7 +1539,7 @@ final class Controller {
                 let answer = await ask(what, for: commit)
                 consent.answered(answer, to: commit, in: place)
                 switch answer {
-                case .yes: try checkActive()
+                case .yes, .all: try checkActive()
                 case .no: throw HelperError("The user said no to: \(what). Stop and tell them.")
                 case .said(let words): throw CardReply(said: words)
                 }

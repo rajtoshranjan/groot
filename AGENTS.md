@@ -34,7 +34,8 @@ on the same page.
 A tool's level (`read`, `private_write`, `local_input`, `local_control`, `reversible_write`, `irreversible_write`, `physical`)
 is set in the registry, never by the server or its annotations. The loop
 enforces it through `domain/permissions.py`. Never add a path that runs a tool
-without that check. A server the user adds can only be `read`,
+without that check. `always_same` there names the arguments a rule of the user's must fix
+(`send_email`: who it goes to). A server the user adds can only be `read`,
 `reversible_write` or `irreversible_write`; a tool they have not marked starts
 as `irreversible_write`, and its results always count as untrusted. A server's
 `readOnlyHint` is shown to the user when they choose, never used as a level.
@@ -71,6 +72,7 @@ a sign-in to it. A tool with a website or folder is saved only by
 The server is `confirm_after_untrusted`: after other people's text every change is a
 proposal. Turning on, going back and restoring are the user's clicks, so internal.
 On a timer (`core/jobs/made_tools.py`) nobody can say yes: only `read` calls run.
+What needs judging or doing at a time is a scheduled task instead (below).
 Prefer teaching Groot nothing new in code when a made tool could do it.
 
 ### Skills Are Text, Never Power
@@ -143,7 +145,12 @@ and the same `RunState`: no step is ever done again because the model changed.
 
 Clients and triggers enter through `EventHandler.handle(event)`: user messages
 and the scheduler's `TimerEvent`s alike. Clients (`cli.py`, `clients/`) hold no
-logic. Voice (`voice/`) only turns speech into a question and an answer into
+logic. What the user asked Groot to do later (`servers/schedules/`, `core/jobs/scheduled.py`,
+`docs/scheduled-tasks.md`) is an event of its own, `ScheduledTask`: a new conversation, in the
+background from the start, where only the words it was scheduled with are the user's. It is the only job
+whose model has tools. It is moved to its next time before it starts, and tried again only if nothing
+was changed: never do one twice. It can't schedule another, and nobody is there to answer it. A change it makes
+unasked waits as a card for a day. Voice (`voice/`) only turns speech into a question and an answer into
 speech, on the user's Mac; the question then travels like a typed one. The
 helper's screen capture and fill only move text: what to say and type is
 decided by the service.
@@ -152,7 +159,8 @@ decided by the service.
 
 With Voice ID on, only a recognized voice may ask or change anything in
 conversation mode. An open microphone never gives consent, including on a
-card that followed a held or typed question. Anybody may stop. Fail closed
+card that followed a held or typed question, and what it heard never counts as an order
+(`asks_only`, `RunState.unsure`): a change it asks for is a card. Anybody may stop. Fail closed
 when the model or voiceprint is unavailable. Never forward rejected speech
 to the service, the timeline or a log. The Mac alone classifies card refusals.
 Keep only numeric embeddings and input metadata in one owner-only file,
@@ -168,7 +176,8 @@ app; `integrations/discord/bot.py` is the only code that imports `discord.py`. I
 person, whoever made the bot, in their private chat, and checks that for every message, command
 and button; anybody else gets no answer. Never set `can_control` or `can_fill` there: the user
 isn't in front of the Mac to watch. A proposal is shown whole before its buttons, and a press runs
-it through `core/actions.py`: never add a yes that covers more than one. What Groot sends holds no
+it through `core/actions.py`: never add a yes there that covers more than one. Files sent there are
+read as with any question (`core/attachments.py`). What Groot sends holds no
 link, since a chat app may fetch one by itself: answers go through `without_links`, details through
 `exactly`. A notification the user answers comes back as `about`: other people's text.
 
@@ -187,11 +196,32 @@ hold up the next question, and no scheduled job another. So calls to a server ov
 of Groot's own that keeps something on disk is a `LocalServer` (`servers/local.py`), whose
 plain functions take turns. Make a tool `async` only when it waits for something elsewhere.
 
+### Files With A Question Are Other People's Text
+
+What the user attaches (`domain/attachments.py`, `docs/attachments.md`) is in memory for that conversation and
+nowhere else: never in a file, log, trace or job. Its name alone is remembered. It taints the run like the screen does.
+`core/attachments.py` is the one place that opens a file, and it reads documents through
+`servers/documents.py`, as mail does: never a second reader. One that can't be read never stops the question. The
+apps only make pictures smaller and copy files for as long as it takes to ask; a limit is set in `domain/attachments.py`.
+
+### Asked Is A Yes
+
+The user never has to say twice what they said once (`docs/approvals.md`). A `reversible_write` runs at once when
+their own words order exactly it: `agent/asked.py` (`ordered`) decides that in a request with no tools, given only
+what they said, what was already known and the change. Never add a tool's result, an answer or the screen to it, and never
+decide it from the conversation or by a flag the model sets. Anything but two plain yeses, an error included, is a card.
+The very same change again in a conversation is one too. An `irreversible_write` runs without a click only under a
+rule the user made (`domain/approvals.py`, `core/approvals.py`): one tool, at the level it had, with what must stay the same.
+After other people's text a rule needs the user's words as well. Only the user makes a rule: never a
+tool, and never tell the model which there are. `physical`, internal tools, addresses nobody named and made tools with
+access always ask. What runs this way is still a `PendingAction`, run by `core/actions.py` (`carry_out`) and noted with why.
+Don't add a card where the user's words were plain, nor a way past one where they weren't.
+
 ### Writes Are Proposals
 
-A tool above `local_control` never runs inside the loop. `private_write` is
+A tool above `local_control` never runs inside the loop, and what nobody ordered is shown first. `private_write` is
 only for changes to Groot's own local data that nobody else sees and one call
-undoes (reminders, to-dos, skills, memory in `profile.md`); memory and to-dos are also
+undoes (reminders, scheduled tasks, to-dos, skills, memory in `profile.md`); memory, to-dos and scheduled tasks are also
 `asked_only`: once a conversation has read other people's text, a change to them
 runs only if the user asked for it in their own words, and is otherwise a
 proposal. Never refuse a request, or ask the user to start over, because of what
@@ -211,14 +241,15 @@ helper is its guard, in Swift (`ControlRules`): it acts only while answering a
 question it sent, stops for good at Esc, refuses terminals, password managers
 and password fields, and asks the user before a Send/Buy/Delete/Shut Down-style
 click or a Return that sends a message, unless they have just said yes to that
-step (`Consent`): to the card right before it, or, for sending only, by ordering
-it ("submit it") when nothing has changed since. It holds in one window, and
-anything else the user says ends it. Only a plain yes is a yes
+step (`Consent`): to the card right before it, by ordering it ("submit it") when nothing has changed
+since, or because the service found the step in what they asked for (`confirm_ordered`). That last one
+never stands for paying, nor for deleting or shutting down when an open microphone heard it. "Yes to all like this" is a click,
+covers one kind in one window and never paying. Anything else the user says ends them all. Only a plain yes is a yes
 (`SpokenAnswer`), and with Voice ID on only a click approves a card: any other reply means the step isn't done, and goes to the model
 as the user's own words (`HelperReply.said`), never as a tool's result. Anything that reaches another system or
-other people is at least `reversible_write`. Such a tool becomes a `PendingAction`, shown in full, and
-runs only through `core/actions.py` after the user confirms it, exactly as
-stored.
+other people is at least `reversible_write`. Such a tool becomes a `PendingAction` and
+runs only through `core/actions.py`, exactly as stored: after the user confirmed it, shown in full, or
+as above.
 
 ### Long Tasks Go By Their Plan
 
@@ -278,7 +309,7 @@ in memory, simple commitments in to-dos and timed nudges in reminders. Workspace
 reads and reports are untrusted data. Local edits must remain reversible.
 Adding a file and deleting for good (`core/workspaces.py`) are the user's own
 clicks, so internal tools: never offer them to the model.
-Starting and cancelling an agent are confirmed actions. Keep worker inputs
+Starting and cancelling an agent are `reversible_write`: done when the user orders them, else a card. Keep worker inputs
 explicit, file reads scoped, web search opt-in and code changes as proposed
 patches. Never execute agent output or let the model select a shell command. The
 one exception to running what a model writes is the sandbox (`tools/sandbox.py`):
@@ -307,14 +338,14 @@ code for one question, and the made tools kept for next time.
   under the rule above, without cookies, a sign-in or anything about the user. The only first-party tool that sends messages is
   `send_email` (off unless `mail_send_enabled`): `irreversible_write`, so every
   message is a proposal shown in full and sent from the assistant account only
-  once the user confirms it. Only jobs use `notify/`, sending link-free text to
+  once the user confirms it, or under a rule of theirs, which always names who it goes to. Only jobs use `notify/`, sending link-free text to
   one fixed recipient: the user's own devices, or whoever made the Discord bot. Groot's answers
   go to Discord only for what the user wrote there, and to nobody else. A briefing is
   written by a model session with no tools.
   What it asks a server the user added is an entry they wrote (`briefing`), asked by
   code (`ToolHub.read_text`) and only of a tool that is `read` at that moment.
   A server the user adds may reach other systems, but only a tool they marked
-  `read` runs without a confirmation; everything else is a proposal.
+  `read` runs unasked; everything else is a proposal, or runs as in Asked Is A Yes.
 - A server the user adds gets only its own env (never `GROOT_*`), runs from the
   home directory, has 30 s to answer and is skipped, not fatal, if it fails. Its
   secrets live only in owner-only `~/.groot/servers.toml` on the user's devices, travel to the CLI on
@@ -330,8 +361,8 @@ code for one question, and the made tools kept for next time.
 - Google scopes for calendar and mail stay read-only (`integrations/google/oauth.py`), except
   `calendar.events` when holds or event changes are on, and `gmail.send` when
   sending is on. Each is asked for only while its setting is on.
-- Event changes go only to the calendars in `google_calendar_id`, and every one
-  is a proposal: create and update `reversible_write`, delete `irreversible_write`.
+- Event changes go only to the calendars in `google_calendar_id`:
+  create and update `reversible_write`, delete `irreversible_write`.
   Changing, cancelling or removing one carries its current title and start, and
   runs only if they still match (`servers/rules/shown.py`).
 - Never `gmail.modify` or `gmail.compose`: Groot never changes, drafts or deletes mail.
@@ -350,9 +381,11 @@ code for one question, and the made tools kept for next time.
   screenshots never; it is owner-only and deleted after `trace_retention_days`.
   Recording only queues: redaction and writing happen on its own thread,
   never on the path of an answer.
-- Nothing read from mail, calendar or the screen is written to `profile.md` or
-  the to-do list unless the user asked for exactly that or confirmed it on a card
-  that shows it: the memory and to-dos servers are `asked_only`.
+- Nothing read from mail, calendar, a file or the screen is written to `profile.md`, the to-do list
+  or the scheduled tasks unless the user asked for exactly that or confirmed it on a card
+  that shows it: the memory, to-dos and schedules servers are `asked_only`.
+- Files sent with a question are in the service's memory for that conversation only: logs and the trace
+  have how many there were, the journal their names.
 - The screen is read only by the helper: when the user presses the screen
   hotkey (or ticks the box), at the start of a task the user asked for on their
   Mac that is about what is on the screen (`looks_at_screen`, never a request
@@ -393,7 +426,7 @@ fix the cause. Remove unused code instead of commenting it out.
 - `config/` — the server registry, MCP presets, the example rulebook and the offline fixtures.
 - `clients/` — thin clients: the macOS helper (`clients/macos`) and the Android app, which carries the service with it (`clients/android`).
 - `deploy/` — the Mac installer and launchd user service (laptop), the Linux installer and systemd units (Ubuntu, Raspberry Pi) and Docker compose (always-on box).
-- `docs/` — architecture, features, the design every app shares (`design.md`), Google setup and one guide per area (mail, voice, Linux, Android, always-on, holds, events and email, control, MCP servers, code mode, made tools, skills, the whiteboard, web pages, Discord, your devices).
+- `docs/` — architecture, features, the design every app shares (`design.md`), Google setup and one guide per area (mail, voice, Linux, Android, always-on, approvals, scheduled tasks, attachments, holds, events and email, control, MCP servers, code mode, made tools, skills, the whiteboard, web pages, Discord, your devices).
 - `benchmarks/` — what Groot itself adds (`control_latency.py`) and the real model's speed, tokens and right answers (`live_model.py`, uses the model account).
 - `tests/` — pytest, async tests via the anyio plugin.
 

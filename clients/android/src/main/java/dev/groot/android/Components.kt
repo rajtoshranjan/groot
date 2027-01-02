@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -112,10 +114,11 @@ fun GrootButton(
     }
 }
 
-/** A row of buttons at the bottom right. */
+/** A row of buttons at the bottom right; in large text, as many rows as they need. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun Buttons(content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), Alignment.CenterVertically, content)
+    FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.End), itemVerticalAlignment = Alignment.CenterVertically) { content() }
 
 /** A small round button holding one symbol: close, restore, remove. `filled` puts it in the
  * accent, for the one thing to do next. */

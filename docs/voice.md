@@ -188,8 +188,8 @@ short words ("tabs" as "times").
 
 An armed session supports the same Mac fills and guarded steps as a hold.
 For screen questions, hold **⌥⇧S**. With Voice ID off, a spoken answer (a yes, a no, or
-[what to change](control.md)) applies only to a visible Mac step confirmation. Pending writes always require
-separate review on the Mac or phone.
+[what to change](control.md)) applies only to a visible Mac step confirmation. What you ask for by voice is done, if it can be undone
+([when Groot asks](approvals.md)). A write that waits for your yes needs a click, on the Mac or the phone.
 
 ## Voice ID
 
@@ -207,7 +207,8 @@ review can still finish automatically. Anyone can stop the countdown.
 
 Hold **⌥/** or run `groot voice-ctl talk` for one question in the same session
 without verification. Groot returns to listening for its name. Typing also
-bypasses the check. An explicit typed or held order to submit still works.
+bypasses the check. An explicit typed or held order to submit still works, and only what you type or
+say while you hold the key can order a change without a card.
 If the model or voiceprint fails validation, conversation mode closes.
 Check `groot voice-ctl status` and use the commands below.
 

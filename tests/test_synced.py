@@ -12,9 +12,11 @@ import pytest
 
 from groot.config import Settings
 from groot.domain.made import ToolPlan
+from groot.domain.permissions import PermissionLevel
 from groot.domain.skills import Skill
 from groot.errors import ToolError
 from groot.servers.reminders.store import ReminderStore
+from groot.servers.schedules.store import ScheduleStore
 from groot.servers.skills.store import SkillStore
 from groot.servers.tasks.store import NoteKind, Status, TaskStore
 from groot.servers.todos.store import TodoStore
@@ -22,6 +24,7 @@ from groot.servers.toolbox.store import ToolboxStore
 from groot.servers.whiteboard.store import BoardStore, Face
 from groot.servers.workspace.store import Notebook
 from groot.storage.actions import ActionStore
+from groot.storage.approvals import ApprovalStore
 from groot.storage.database import connect
 from groot.storage.journal import Journal
 from groot.storage.sync import Applied, SyncedDatabase
@@ -53,6 +56,8 @@ class Home:
         self.board = BoardStore(self.settings.board_path)
         self.toolbox = ToolboxStore(self.settings.toolbox_path)
         self.skills = SkillStore(self.settings.skills_path)
+        self.approvals = ApprovalStore(self.settings.approvals_path)
+        self.schedules = ScheduleStore(self.settings.schedules_path)
         self.notebook = Book(self.settings.workspace_path, TZ, self.settings.workspace_files)
         self.journal = Journal(self.settings.journal_path)
         TraceLog(self.settings.trace_db_path).close()
@@ -144,6 +149,23 @@ def test_a_skill_taught_on_one_device_is_on_the_others(mac: Home, pi: Home) -> N
     ]
     assert mac.skills.kept() == pi.skills.kept()
     assert mac.skills.drafts() == []
+
+
+def test_what_is_always_allowed_on_one_device_is_on_the_others(mac: Home, pi: Home) -> None:
+    # Arrange
+    level = PermissionLevel.IRREVERSIBLE_WRITE
+    kept = mac.approvals.add("rules__send_email", level, {"to": ["a@example.com"]}, NOW)
+    removed = mac.approvals.add("rules__delete_event", level, {}, NOW)
+    mac.approvals.note("action", kept.id, NOW)
+    together(mac, pi)
+
+    # Act
+    pi.approvals.remove(removed.id)
+    together(mac, pi)
+
+    # Assert
+    assert mac.approvals.rules() == pi.approvals.rules() == [kept]
+    assert pi.approvals.ran() == {"action": kept.id}
 
 
 def test_two_skills_of_one_title_are_both_kept(mac: Home, pi: Home) -> None:

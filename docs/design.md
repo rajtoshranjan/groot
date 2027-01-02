@@ -36,10 +36,12 @@ apart.
 | The seedling | `Seedling.swift` | `Seedling.kt` |
 | The panel: asking, answers, reviewing | `Panel.swift`, `PanelViews.swift` | `Panel.kt`, `PanelModel.kt` |
 | A write that waits for a yes, times in words | `Groot.swift` | `Proposal.kt`, `Moments.kt` |
+| What is always allowed: on a card, and its page in Settings | `Approvals.swift` | `Approvals.kt` |
+| Files and pictures with a question | `Attachments.swift` | `Attachments.kt` |
 | The board and its tabs | `Board.swift`, `BoardView.swift`, `BoardModel.swift` | `Board.kt`, `BoardModel.kt`, `Blocks.kt` |
 | What a card can hold | `BoardBlocks.swift` | `BoardBlocks.kt`, `BoardCharts.kt`, `BoardDrawings.kt`, `Inline.kt` |
 | Lists, pages and notices on the board | `BoardLibrary.swift` | `BoardLibrary.kt` |
-| Today | `BoardToday.swift`, `Todos.swift`, `Reminders.swift`, `Tasks.swift` | `BoardToday.kt` |
+| Today | `BoardToday.swift`, `Todos.swift`, `Reminders.swift`, `Scheduled.swift`, `Tasks.swift` | `BoardToday.kt`, `Scheduled.kt` |
 | Notebook, and what Groot knows about you | `BoardNotebook.swift`, `Workspace.swift`, `Memory.swift` | `BoardNotebook.kt` |
 | Tools Groot made | `MadeTools.swift` | `MadeTools.kt` |
 | Skills, on the same page | `Skills.swift` | `Skills.kt` |
@@ -71,15 +73,17 @@ Each of these has a reason. Anything else that differs is a mistake.
 | Tabs show a symbol, and only the open one its name, as on a narrow board on the Mac | The width of a phone |
 | Settings open as a list of pages, not as a sidebar beside one | The same |
 | A control sits under its text when both don't fit on a line, and long names of a bar chart stand above their bars | The same |
+| What can be done with a scheduled task is written out under it; on the Mac it is symbols with their names on hover | A finger can't hover |
 | `ground`, `text` and `secondary` are colours of its own | The Mac's windows are glass over the desktop and take the system's colours for text |
 | The rounded face is Nunito | Apple's isn't free to ship |
 | An answer that comes while the app is away is a notification | There is nothing else to see it on |
-| Ask from anywhere: the assistant gesture, sharing into Groot, a tile and a widget | What a phone has in place of hotkeys |
+| Ask from anywhere: the assistant gesture, sharing text, files and pictures into Groot, a tile and a widget | What a phone has in place of hotkeys |
+| Files are chosen or shared, not dropped or pasted, and go with a spoken question too | A phone has no other window to drag from; on the Mac a question is spoken without the panel |
 | On a cold start the question field opens first and saved cards appear read-only until the service answers | The phone starts the service inside the app. On the Mac it usually runs already. |
 | **Stay connected**, in Settings → Devices | Android puts an app to sleep |
 | The picture of a device's code fills the card | A computer's camera has to read it off a small screen |
 | No **Made by Groot** page, and no settings about what only a computer does | A phone has no sandbox, agents or voice engines: `COMPUTER_ONLY` in `settings_catalog.py` hides them |
-| Nothing about Voice ID, the screen, or doing things in other apps | The phone app doesn't do these |
+| Nothing about Voice ID, the screen, or doing things in other apps, so no **Yes to all like this** | The phone app doesn't do these |
 | No **Where** in Privacy | An app's own folder can't be opened on a phone |
 
 ## When you change something you can see

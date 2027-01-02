@@ -10,7 +10,7 @@ answer is told when it is done (core/finished.py).
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from groot.agent.steering import Steering
@@ -99,6 +99,8 @@ class Work:
     title: str
     since: datetime
     steering: Steering
+    # Groot began it by itself, at the time the user had set for it.
+    alone: bool = field(default=False, kw_only=True)
 
 
 class Background:
@@ -107,7 +109,8 @@ class Background:
 
     @property
     def full(self) -> bool:
-        return len(self._works) >= AT_ONCE
+        """What Groot does by itself takes no room from what the user asks for."""
+        return sum(not work.alone for work in self._works) >= AT_ONCE
 
     @property
     def only(self) -> Work | None:

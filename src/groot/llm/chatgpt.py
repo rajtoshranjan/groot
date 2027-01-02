@@ -29,6 +29,8 @@ from groot.config import Effort, Settings
 from groot.domain.signins import LeftToTheService, Renewals
 from groot.errors import AuthError, LLMError, ModelUnavailable
 from groot.llm.base import (
+    PICTURE_REMOVED,
+    PICTURES_KEPT,
     SCREENSHOT_LIMIT,
     SCREENSHOT_REMOVED,
     SCREENSHOTS_KEPT,
@@ -57,6 +59,7 @@ from groot.llm.openai import (
     stream_error,
     to_model_turn,
     to_tool_param,
+    user_parts,
 )
 
 if TYPE_CHECKING:
@@ -68,7 +71,6 @@ if TYPE_CHECKING:
         ResponseFunctionCallOutputItemListParam,
         ResponseIncludable,
         ResponseInputItemParam,
-        ResponseInputMessageContentListParam,
         ResponseTextConfigParam,
     )
     from openai.types.responses.responses_client_event_param import ResponseCreate
@@ -298,6 +300,8 @@ class ChatGPTSession(LLMSession):
         # One callable per image still in the transcript, oldest first: each
         # turns its image into a short note.
         self._images: list[Callable[[], None]] = []
+        # The same for the pictures the user sent.
+        self._files: list[Callable[[], None]] = []
         # Only for the user's own questions, which always come with tools: nobody
         # waits for a job that only writes text.
         self._fast = provider.settings.chatgpt_fast_mode and bool(tools)
@@ -321,16 +325,19 @@ class ChatGPTSession(LLMSession):
         )
         self._preparing: asyncio.Task[None] | None = None
 
-    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
-        if image is None:
+    def add_user_text(
+        self, text: str, image: ImageInput | None = None, files: Sequence[ImageInput] = ()
+    ) -> None:
+        shown = [*files, *([image] if image else [])]
+        if not shown:
             self._input.append({"role": "user", "content": text})
             return
-        parts: ResponseInputMessageContentListParam = [
-            {"type": "input_text", "text": text},
-            {"type": "input_image", "image_url": image.data_url, "detail": "auto"},
-        ]
+        parts = user_parts(text, shown)
         self._input.append({"role": "user", "content": parts})
-        self._images.append(_clearer(parts, 1))
+        # They follow the text, the screen last.
+        self._files += [_clearer(parts, 1 + n, PICTURE_REMOVED) for n in range(len(files))]
+        if image is not None:
+            self._images.append(_clearer(parts, len(shown)))
         self._drop_old_images()
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
@@ -352,13 +359,17 @@ class ChatGPTSession(LLMSession):
     def _drop_old_images(self) -> None:
         """Past the limit, all but the latest few images become a note, in one
         go, so between batches each request only extends the one before it."""
+        old = []
         if len(self._images) > SCREENSHOT_LIMIT:
-            count = len(self._images) - SCREENSHOTS_KEPT
-            for clear in self._images[:count]:
-                clear()
-            del self._images[:count]
-            if self._connection is not None:
-                self._connection.forget()
+            old += self._images[:-SCREENSHOTS_KEPT]
+            del self._images[:-SCREENSHOTS_KEPT]
+        if len(self._files) > PICTURES_KEPT:
+            old += self._files[:-PICTURES_KEPT]
+            del self._files[:-PICTURES_KEPT]
+        for clear in old:
+            clear()
+        if old and self._connection is not None:
+            self._connection.forget()
 
     def prepare(self) -> bool:
         """Opens the connection and has the service take in the instructions,
@@ -447,10 +458,10 @@ def _log_lost(what: str, lost: ConnectionLost) -> None:
     log.info("%s (%s)", what, type(lost.__cause__).__name__)
 
 
-def _clearer(parts: list[Any], index: int) -> Callable[[], None]:
+def _clearer(parts: list[Any], index: int, note: str = SCREENSHOT_REMOVED) -> Callable[[], None]:
     """Turns the image at `index` into a note, valid in a message and in a tool output."""
 
     def clear() -> None:
-        parts[index] = {"type": "input_text", "text": SCREENSHOT_REMOVED}
+        parts[index] = {"type": "input_text", "text": note}
 
     return clear

@@ -31,6 +31,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from groot.config import LOOPBACK_HOSTS
+from groot.domain.addresses import found_in
 from groot.domain.permissions import PermissionLevel
 from groot.errors import ConfigError
 from groot.storage.files import exclusively, write_private
@@ -104,6 +105,12 @@ class ServerSpec(BaseModel):
     # content, one nobody named needs the user's yes, whatever the tool's level: what
     # was read could leave inside it (domain/addresses.py).
     addresses: tuple[str, ...] = ()
+    # Arguments that tell Groot what to do later by itself: an address in one is opened then,
+    # so it is looked at now as if it were opened at once.
+    instructs: tuple[str, ...] = ()
+    # By tool, what a rule that always allows it has to keep the same, such as whom an
+    # email goes to (docs/approvals.md).
+    always_same: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     # Reached only by this other Groot server, never by the hub or the model.
     behind: str | None = None
     # Where a web address server's token comes from: a Google sign-in (Groot's own
@@ -174,6 +181,8 @@ class ServerSpec(BaseModel):
             or self.untrusted_tools
             or self.approval_tools
             or self.addresses
+            or self.instructs
+            or self.always_same
             or self.behind
             or self.required
         ):
@@ -196,8 +205,15 @@ class ServerSpec(BaseModel):
         return self.untrusted_content or tool_name in self.untrusted_tools
 
     def opens(self, arguments: Mapping[str, object]) -> list[str]:
-        """The web addresses a call with these would open."""
-        return [str(arguments[name]) for name in self.addresses if arguments.get(name)]
+        """The web addresses a call with these would open, now or when Groot does what it
+        says."""
+        now = [str(arguments[name]) for name in self.addresses if arguments.get(name)]
+        said = [str(arguments[name]) for name in self.instructs if arguments.get(name)]
+        return now + [address for text in said for address in found_in(text, bare=True)]
+
+    def keeps(self, tool_name: str) -> tuple[str, ...]:
+        """What the user can't leave open when they always allow this tool."""
+        return self.always_same.get(tool_name, ())
 
     def names_addresses(self, tool_name: str) -> bool:
         """Whether an address in what this tool returns was put there by others: what a

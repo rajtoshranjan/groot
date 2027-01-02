@@ -12,6 +12,10 @@ from typing import Any
 from groot.domain.permissions import PermissionLevel
 from groot.storage.sync import by_age
 
+# What the id of a request begins with when Groot did it by itself, at a time the user had
+# set: what it proposes waits until they are back.
+BY_ITSELF = "s-"
+
 
 class ActionStatus(StrEnum):
     PENDING = "pending"
@@ -36,6 +40,11 @@ class PendingAction:
     decided_at: datetime | None = None
     # The user's device that proposed it, by the name its data goes by.
     device: str = ""
+
+    @property
+    def by_itself(self) -> bool:
+        """Proposed while nobody was there."""
+        return self.request_id.startswith(BY_ITSELF)
 
     def describe(self) -> str:
         """The exact action, shown in full."""

@@ -26,7 +26,7 @@ from groot.domain.made import Scalar, ToolPlan, plan_from
 from groot.domain.text import strip_links, truncate
 from groot.servers.local import LocalServer
 from groot.servers.refusals import saying_why
-from groot.servers.reminders.recurrence import describe_repeat, next_occurrence, parse_repeat
+from groot.servers.reminders.recurrence import describe_repeat, next_in_series, parse_repeat
 from groot.servers.timeutil import parse_local
 from groot.servers.toolbox.gate import Gate
 from groot.servers.toolbox.store import MadeTool, Timer, ToolboxStore
@@ -115,13 +115,7 @@ def build_server(
 
     def following(timer: Timer, after: datetime) -> datetime | None:
         """When it is next due, or None once its series is over."""
-        if not timer.repeat:
-            return None
-        rule = parse_repeat(timer.repeat, timer.between)
-        moment = next_occurrence(rule, timer.first_at, after, tz)
-        if timer.until and moment.astimezone(tz).date() > timer.until:
-            return None
-        return moment
+        return next_in_series(timer.repeat, timer.between, timer.first_at, timer.until, after, tz)
 
     def resume(tool_id: str) -> None:
         """Gives the timers that stopped because the tool failed another go."""

@@ -1175,6 +1175,11 @@ class VoiceRuntime:
         self._engines.chimes.play(Cue.HEARD)
         self._set("thinking")
 
+    @property
+    def _asks_only(self) -> bool:
+        """An open microphone never gives a yes with Voice ID on, whoever it takes it for."""
+        return self._settings.voice_id and not self._deliberate
+
     def _answer(
         self,
         question: str,
@@ -1220,6 +1225,7 @@ class VoiceRuntime:
             "can_control": self._abilities.can_control,
             "in_session": in_session,
             "overhearing": overhearing,
+            "asks_only": self._asks_only,
             "timings": timings,
         }
         if self._needs_reset:
@@ -1302,7 +1308,7 @@ class VoiceRuntime:
         def steer(text: str, intent: Intent, named: bool) -> None:
             if intent is Intent.END:
                 self._ended = True
-            said = event(text) | {"overhearing": not named}
+            said = event(text) | {"overhearing": not named, "asks_only": self._settings.voice_id}
 
             def send() -> None:
                 self._service.ask(said)

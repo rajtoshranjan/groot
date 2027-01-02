@@ -5,7 +5,7 @@ and mail by voice or by typing, it keeps your reminders and to-dos, remembers
 what you tell it about yourself, can look at your front window and fill a field
 for you when you ask, does things on your Mac while you watch ("open YouTube in
 Chrome and play..."), and it sends you briefings and alerts. It answers only through rules you own, runs on your own Mac (or a
-box you own), and never acts on anything that matters without asking you.
+box you own), does what you tell it to, and asks before anything you didn't or that can't be undone.
 
 Contents:
 [Asking](#1-asking-groot) ·
@@ -19,7 +19,9 @@ Contents:
 [Holds](#6-calendar-holds) ·
 [Memory](#7-memory-profilemd) ·
 [Confirmations](#8-confirmations-writes-are-proposals) ·
+[What you always allow](approvals.md) ·
 [Briefings and alerts](#9-briefings-alerts-and-other-scheduled-jobs) ·
+[Scheduled tasks](scheduled-tasks.md) ·
 [Notifications](#10-notification-channels) ·
 [Models](#11-ai-models) ·
 [Google](#12-google-connection) ·
@@ -50,6 +52,7 @@ Contents:
 | **Filling a field** | "Fill this with my free slots on Thursday" types the answer into the field you had focused. Never submitted. |
 | **Doing things on your Mac** | "Open Chrome, go to YouTube and play the new Veritasium video": Groot does it step by step while you watch, by voice or typed from the helper. Esc stops it at once. See [Controlling your Mac](control.md). |
 | **Spoken answers from the terminal** | `groot ask --speak "..."` prints the answer and also says it aloud. |
+| **Files and pictures** | Up to 5 with a question: photos, screenshots, PDF, Word, PowerPoint, Excel, text. The paperclip, a drop or a paste on the Mac, the paperclip or sharing on a phone, an attachment on Discord, `groot ask --file` in a terminal. For that conversation only, and never stored. See [attachments.md](attachments.md). |
 | **Voice off** | **Speak Responses** in the menu (or Settings → Voice) turns Groot's voice off or on at once. Off, answers are only shown, in larger text and for longer, and you can still ask by voice. See [voice.md](voice.md#turning-the-voice-off). |
 | **Answers you don't want to hear** | "Answer without speaking" shows the answer in the panel and doesn't read it aloud. |
 | **Plain-language dates** | "Tomorrow", "Thursday", "since this morning" are worked out from the current date, time and your time zone, which are sent with every question. |
@@ -85,10 +88,10 @@ The helper runs `groot` commands from this repo.
 | **Stop an answer (Esc)** | Esc stops the answer while it is being worked out or spoken, and skips any fill. Esc is claimed only while Groot is answering, so other apps keep it the rest of the time. Holding the talk keys again starts a new question and lets the last one finish in the background; only a task that has acted on your Mac ends. |
 | **Errors where you asked** | A spoken question's problems are said out loud ("Groot could not answer…"); a typed one's appear in the panel under your question, ready to ask again. Never hidden. |
 | **Typed questions (⌥⇧Space)** | For when you can't talk. "Include the … window" (named for the app that was in front when you pressed the keys) sends that window; it is read only if you tick it. Press ⌥⇧Space again to close the panel. |
-| **Steps on your Mac** | When you ask Groot to do something on your Mac, the helper does each step (open an app or a web address, quit an app, click, drag within one window, type, press a key, scroll, move a window to another display; a labelled button or field is clicked by its name through Accessibility, not just a guessed pixel) and, once the screen has stopped changing, sends back a screenshot of the display that app is on. It brings the app it works in to the front for each step, on any display or desktop, and can look at or move windows to any display. A click-through green arrow marks where Groot acts without moving your mouse. Esc stops the task while Groot is answering. It refuses terminals, password managers, System Settings and password fields, hides those apps from its screenshots, and asks you (out loud and in the panel: **Do it** / **Stop**, answered by a click or in your own words: "yes", "no", or what to change; Return never says yes) before clicking a Send/Buy/Pay/Delete-style button (or dragging from or onto one) or pressing Return in a messaging or mail app. It asks once, and not at all when you have just told it to send what is on the screen ("submit it"). Needs Accessibility and Screen Recording. |
+| **Steps on your Mac** | When you ask Groot to do something on your Mac, the helper does each step (open an app or a web address, quit an app, click, drag within one window, type, press a key, scroll, move a window to another display; a labelled button or field is clicked by its name through Accessibility, not just a guessed pixel) and, once the screen has stopped changing, sends back a screenshot of the display that app is on. It brings the app it works in to the front for each step, on any display or desktop, and can look at or move windows to any display. A click-through green arrow marks where Groot acts without moving your mouse. Esc stops the task while Groot is answering. It refuses terminals, password managers, System Settings and password fields, hides those apps from its screenshots, and asks you (out loud and in the panel: **Do it** / **Stop**, answered by a click or in your own words: "yes", "no", or what to change; Return never says yes) before clicking a Send/Buy/Pay/Delete-style button (or dragging from or onto one) or pressing Return in a messaging or mail app. It asks once, and not at all when that step is what you told it to do; before paying it always asks. **Yes to all like this** covers the rest of that kind in that window. Needs Accessibility and Screen Recording. |
 | **Fill the focused field** | When an answer comes with text to fill, the helper types it into the field you had focused when you pressed the hotkey: at the cursor, replacing any selection. It never presses Enter, Tab or any key, so you see it before anything is sent, and ⌘Z undoes it. |
 | **Fill safety** | Refused in terminals (Terminal, iTerm2, Ghostty, Warp, kitty, Alacritty, WezTerm) and password fields. Line breaks are kept only in multi-line fields, and never in code editors with built-in terminals (VS Code, Cursor, Zed, Xcode, JetBrains). If the field lost focus, the text is copied instead. Apps that refuse typed text get it through their own Edit > Paste item, and your clipboard is put back. |
-| **Changes in the Last Day** | A menu item: opens the board's **Activity** at what Groot changed in the last 24 hours, newest first under a heading for each day, with the changes you confirmed marked. |
+| **Changes in the Last Day** | A menu item: opens the board's **Activity** at what Groot changed in the last 24 hours, newest first under a heading for each day, with why each could run: you confirmed it, you asked for it, or you always allow it. |
 | **To-do list (⌥⇧T)** | Your open to-dos in the panel, with the count in its title and overdue ones in red, each with a circle to tick it off. A ticked to-do stays struck through for a few seconds with **Undo** before it is marked done. ⌥⇧T or Esc closes it. The same list is in the board's **Today**. |
 | **Tasks** | A menu item: opens the board's **Today**, with what Groot is doing, what goes on in the background (with **Stop**), what is queued and, folded away, the latest finished, each with your corrections, its progress notes and, for a long one, its plan and what each part turned up, then what it saved for later tasks. The same as `groot tasks`. |
 | **Devices** | **Settings → Devices**: your machines with Groot on them, which are there, which is the master for now and what each can do. **Add a Device** with a code, which the new one can **Scan…** with its camera, and let it in, drag them into the order in which they become master, cancel work that waits for one, or remove one you still have or have lost. The same as `groot devices` ([Your devices](devices.md)). |
@@ -98,7 +101,7 @@ The helper runs `groot` commands from this repo.
 | **Icon** | The app icon is the seedling on a deep moss tile, each size drawn at its own size, rendered by `clients/macos/make-icon.sh` into `clients/macos/AppIcon.icns`, plus `docs/assets/groot-icon.png` (1024 × 1024) and `docs/assets/groot-social.png` (1280 × 640, GitHub's social preview). |
 | **Self-test** | `Groot.app/Contents/MacOS/Groot --self-test` checks fill, control, window targeting, pointer events, spoken step confirmation rules and the board. Python tests cover endpointing. |
 | **New Conversation** | A menu item: the next question starts fresh instead of following up on the last answer. |
-| **Pending writes** | The menu bar shows how many writes are waiting, and the menu lists them under **Waiting for Your OK**. Choosing one shows it in full in the panel (what it does, whether it can be undone, every argument) with **Run**, **Reject** or **Later**. Run needs a click: Return never runs a write. An answer that proposed a write says so, with **Review**. |
+| **Pending writes** | The menu bar shows how many writes are waiting, and the menu lists them under **Waiting for Your OK**. Choosing one shows it in full in the panel (what it does, whether it can be undone, every argument) with **Run**, **Always Allow…**, **Reject** or **Later**. Run needs a click: Return never runs a write. An answer that proposed a write says so, with **Review**. |
 | **Starts everything** | At launch it starts the Groot service, and OCP when Groot uses it, unless they already run. The menu's first line says "Groot is ready", or which one is starting or failing. |
 | **Keeps them running** | Restarts the service or OCP if it stops. After three quick failures it stops trying and says so in the menu, with the log file to check. |
 | **Clean quit** | **Quit Groot** stops what the helper started. |
@@ -175,8 +178,8 @@ them when a task needs them and can attach them on your Mac ([more](workspace.md
 
 | Feature | Description |
 | --- | --- |
-| **Block time** | "Hold Friday 2 to 4 for the budget" proposes a "Hold: …" event that you confirm. |
-| **List and remove** | "What holds do I have?" and "Remove that hold". Removal is also a proposal. |
+| **Block time** | "Hold Friday 2 to 4 for the budget" puts a "Hold: …" event there. One you didn't ask for is shown to you first. |
+| **List and remove** | "What holds do I have?" and "Remove that hold". The same goes for removing one. |
 | **Only Groot's own events** | Every hold carries a marker. Groot refuses to change or delete any event without it. |
 | **Limits** | At most 12 hours long, title up to 100 characters (links removed), not more than 5 minutes in the past. |
 | **No invitations** | Holds are created with notifications off, so nobody gets an email. |
@@ -186,9 +189,9 @@ them when a task needs them and can attach them on your Mac ([more](workspace.md
 
 | Feature | Description |
 | --- | --- |
-| **Create, move, cancel** | "Book the dentist Tuesday at 4", "Move my 1:1 with Ariel to Friday", "Cancel tomorrow's standup". Each is a proposal you confirm. |
+| **Create, move, cancel** | "Book the dentist Tuesday at 4", "Move my 1:1 with Ariel to Friday", "Cancel tomorrow's standup". Creating and moving happen once you ask; cancelling can't be undone, so it is always a proposal you confirm. |
 | **Invites** | Guests get Google's invite, update or cancellation email; an event only you are on sends nothing. |
-| **Send email** | "Email Ariel that the deck comes Friday" proposes the whole message, sent from the assistant account once you confirm it. |
+| **Send email** | "Email Ariel that the deck comes Friday" proposes the whole message, sent from the assistant account once you confirm it, or at once if you [always allow](approvals.md#what-you-always-allow) mail to Ariel. |
 | **Answer in the conversation** | "Answer Sam that Friday works" keeps the reply in that conversation. It goes only to who the card names, and only if the message it answers has the subject you were shown. |
 | **Only your calendars** | Changes go only to calendars in `GROOT_GOOGLE_CALENDAR_ID`; new events go on the first. |
 | **Opt in** | `GROOT_CALENDAR_WRITES_ENABLED` and `GROOT_MAIL_SEND_ENABLED`, then sign in again. See [docs/events-and-email.md](events-and-email.md). |
@@ -212,18 +215,22 @@ them when a task needs them and can attach them on your Mac ([more](workspace.md
 
 | Feature | Description |
 | --- | --- |
-| **Confirmed writes** | Anything that changes things other people can see (holds, and every tool of a server you added that you haven't marked read) becomes a proposal. Nothing runs until you say so. |
+| **Confirmed writes** | Anything that changes things other people can see (holds, and every tool of a server you added that you haven't marked read) becomes a proposal. It runs once you say so, and telling Groot to do it is saying so. |
+| **You asked, so it's done** | A change that can be undone (`reversible_write`) runs at once when your own words order exactly that. A separate request to the model checks it, given only what you said and the change, never what others wrote. What you didn't ask for, what would surprise you and what can't be undone is shown first. The very same change twice in a conversation asks. `GROOT_ACT_WHEN_ASKED=false` shows every change first. |
+| **What you always allow** | **Always Allow…** on a card, Settings → **Approvals** or `groot approvals`: a rule for one tool, with what has to stay the same, such as who an email goes to. Groot can't make one. After reading other people's text it also needs you to want it now. |
 | **Shown in full** | Every proposal lists the tool, its permission level and every argument, in a fixed order (what it is, then start and end, then the rest). A date-time is also written out in words, above the exact value that runs. |
 | **Says which event** | A proposal to change or cancel an event, or remove a hold, shows that event's title and start as they are now, not just an id. If the event no longer matches when you confirm, nothing is changed. A proposal that leaves out what it needs is not made at all. |
 | **Run exactly as shown** | Confirming runs the stored call exactly; the model is not asked again. |
 | **The conversation knows** | Once you run or reject a proposal, Groot hears which and whether it worked, not what the tool said, with your next question. |
-| **Where to confirm** | The helper's panel (**Run** / **Reject**, from the menu or the answer), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt), `groot reject <id>`. |
-| **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). |
+| **Where to confirm** | The helper's panel (**Run** / **Reject**, from the menu or the answer), or `groot actions`, `groot confirm <id>` (`--yes` skips the prompt, `--always` allows all like it), `groot reject <id>`. |
+| **Expiry** | Unconfirmed proposals expire after `GROOT_ACTION_TTL_MINUTES` (30). One from a [scheduled task](scheduled-tasks.md) waits a day. |
 | **Re-checked when you confirm** | It refuses if the tool has gone, its permission level has changed, or the proposal expired. Two confirmations at once can't both run. |
-| **History** | `groot history` (or **Changes in the Last Day** in the helper's menu) lists everything Groot changed, oldest first: reminders set or cancelled, to-dos added, ticked off or removed, facts remembered, picked up or forgotten, fields typed into, and the holds, events and email you confirmed. A write you confirmed that failed is listed too, marked as failed. `--days N` looks back up to `GROOT_RETENTION_DAYS`; the menu opens the last 24 hours on the board, where you can choose 7 or 30 days. |
+| **History** | `groot history` (or **Changes in the Last Day** in the helper's menu) lists everything Groot changed, oldest first: reminders set or cancelled, to-dos added, ticked off or removed, facts remembered, picked up or forgotten, fields typed into, and the holds, events and email you confirmed, asked for or always allow. One of those that failed is listed too, marked as failed. `--days N` looks back up to `GROOT_RETENTION_DAYS`; the menu opens the last 24 hours on the board, where you can choose 7 or 30 days. |
 | **Steps aren't history** | Clicks and keys during a task change nothing Groot keeps, so `groot history` doesn't list them; the usage log counts them by tool name. |
 | **History keeps no text** | For writes that ran without asking, Groot logs only the kind of change, when, and the id of what changed. The text is looked up live, so a reminder you cancelled, a to-do you finished or a fact you made Groot forget shows as "(no longer listed)": forgetting really forgets. Fills show only "Typed into a field". Confirmed writes show what ran, from the proposal you confirmed. Entries are deleted after `GROOT_RETENTION_DAYS`. |
-| **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory), `local_input` (text the helper types into your focused field, never submitted) and `local_control` (steps on your Mac during a task you asked for, guarded by the helper) run straight away. `reversible_write` and `irreversible_write` need confirmation, and so does `physical` (devices). After reading other people's text, a change to memory or to-dos you didn't ask for needs it too, and every proposal made then says so. |
+| **Permission levels** | `read`, `private_write` (Groot's own local data: reminders, to-dos, memory), `local_input` (text the helper types into your focused field, never submitted) and `local_control` (steps on your Mac during a task you asked for, guarded by the helper) run straight away. `reversible_write` runs when you told Groot to do it, and needs confirmation otherwise. `irreversible_write` needs it unless a rule of yours allows it, and `physical` (devices) always does. After reading other people's text, a change to memory, to-dos or scheduled tasks you didn't ask for needs it too, and every proposal made then says so. |
+
+Everything about it: [approvals.md](approvals.md).
 
 ## 8b. MCP servers (Jira, Slack, GitHub, anything)
 
@@ -296,6 +303,7 @@ All need `GROOT_SCHEDULER_ENABLED=true`. Any job can be run now with
 
 | Feature | Description |
 | --- | --- |
+| **Scheduled tasks** | "Every weekday at 8, tell me what came in overnight that needs me": at that time Groot does it, with the tools it has then, and tells you how it went. What you ordered runs, any other change waits for your yes. Never done twice; once when the computer slept through it. In the board's **Today** and `groot schedules`. See [scheduled-tasks.md](scheduled-tasks.md). |
 | **Morning briefing** | Daily at `GROOT_BRIEFING_TIME` (07:30; empty turns it off): today's events in order, to-dos and notebook items due today or overdue, then the mail that matters. At most 15 lines, no links. |
 | **More in the briefing** | Have it ask the servers you added too: the weather, reviews waiting for you, tickets due. `groot mcp brief NAME TOOL TITLE KEY=VALUE…`, or the sunrise button beside a tool in Settings → MCP Servers after **Test**. Only for tools you marked as reading. One that doesn't answer is named, and the rest still comes. See [mcp-servers.md](mcp-servers.md#in-the-morning-briefing). |
 | **Briefing is safe to write** | Groot gathers the data itself; the model that writes the text has no tools at all. |
@@ -304,7 +312,7 @@ All need `GROOT_SCHEDULER_ENABLED=true`. Any job can be run now with
 | **Heads-ups** | Checked every 15 minutes: to-dos and notebook items due by tomorrow, notebook items that became overdue, two events at the same time in the next two days, a briefing that failed today, and a server you added that didn't start. One short message titled "Heads up", never read aloud, no model involved. |
 | **Without interrupting** | Each thing is said once, and not at all if the briefing covered it or you wrote it down today. At most `GROOT_HEADS_UPS_PER_DAY` messages (3; 0 turns them off), an hour apart, none in `GROOT_QUIET_HOURS` (22:00-08:00) and none while you are in an event. Reminders you set still arrive on time. |
 | **Reminders** | Reminders and to-do nudges, and how a background run ended, checked every minute ([section 5](#5-reminders-and-to-dos)). |
-| **Nightly clean-up** | At 03:00, deletes old alert and heads-up records, old proposals and old history entries (after `GROOT_RETENTION_DAYS`). |
+| **Nightly clean-up** | At 03:00, deletes old alert and heads-up records, old proposals, old history entries and scheduled tasks that are over (after `GROOT_RETENTION_DAYS`). |
 | **Sleep-friendly** | A run missed while the Mac slept fires once on wake, not once per missed run. A failing job never stops the others. |
 
 ## 10. Notification channels
@@ -329,7 +337,7 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 
 | Feature | Description |
 | --- | --- |
-| **Like typing at your computer** | Send your bot a direct message: the same conversation, tools and rules, but for controlling the computer, its screen and fields. |
+| **Like typing at your computer** | Send your bot a direct message: the same conversation, tools and rules, but for controlling the computer, its screen and fields. Attach files and pictures to ask about them. |
 | **Only you** | It answers whoever made the bot, in the private chat. Anybody else, and any server, gets no reply. |
 | **Run and Cancel** | Email, calendar changes and other writes are shown in full with two buttons. They work on what was proposed at the computer too, and after a restart. |
 | **Answering a notification** | Write right after it, or reply to an older one, and Groot knows what you mean: "again at 6". |
@@ -389,10 +397,12 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | `rules-check` | Validates and lists your mail rules. |
 | `notify-test` | Sends a test to each selected banner and to Discord, and reports each result; name one to test only it (`--json`). |
 | `quiet-hours` | What still arrives during your quiet hours, and what waits. |
-| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause, `--timing` to see where the time went, `--steer` to say it to the running task (stop, pause, continue, a correction, "then …"), `--background` to let it go on alone when a client on this machine can tell you the answer; `--screen <file>`, `--fill`, `--control`, `--make-way` and `--json` are for the helper). |
+| `ask "…"` | Asks a question (`--speak` to hear it, `--client` to label it, `--new` to start fresh instead of following up, `--session` to follow up however long the pause, `--timing` to see where the time went, `--file PATH` to send a file or picture with it, up to five times, `--steer` to say it to the running task (stop, pause, continue, a correction, "then …"), `--background` to let it go on alone when a client on this machine can tell you the answer; `--screen <file>`, `--fill`, `--control`, `--make-way` and `--json` are for the helper). |
 | `new-conversation` | Makes the next question start fresh. |
 | `actions` | Lists pending writes (`--json` for the helper). |
-| `confirm <id>` / `reject <id>` | Runs or drops a pending write. |
+| `confirm <id>` / `reject <id>` | Runs or drops a pending write. `confirm --always` also allows all like it from now on, `--same NAME` says what must stay the same for that. |
+| `approvals` | What you [always allow](approvals.md#what-you-always-allow) (`--json`). `add <tool>` with `--same NAME=VALUE` for what must stay the same, `remove <id>`. |
+| `schedules` | What Groot does [later, by itself](scheduled-tasks.md) (`--json`). `run`, `pause`, `resume` or `cancel` one by id. |
 | `history` | What Groot changed (`--days N`, default 7; `--json`). |
 | `todos` | Lists your open to-dos (`--json` for the helper). |
 | `tasks` | Queued, running and recent tasks with their corrections and progress notes, and saved context (`--json`). `tasks stop <id>` stops one that goes on in the background. |
@@ -407,7 +417,7 @@ only that one. See [delivery and retries](always-on.md#1-choose-where-notificati
 | `devices` | Your devices, which are there, which is the master and what waits for one (`--json`). `add` shows a code for a new one and asks to let it in; `join` takes that code on the new one (`--add` brings along what it knows, `--replace` leaves it out), and `stop-joining` calls that off. `order <names>` says which becomes master first, `cancel <id>` drops an agent run that waits. `replaced` lists what a later change on another device replaced, and `put-back <id>` puts one back. `remove <name>` removes one, with `--lost` if you no longer have it, and `leave` takes this one away. `accept` and `refuse` are for the helper ([Your devices](devices.md)). |
 | `board` | What is on Groot's whiteboard (`--json`; `--watch` prints it again on every change, for the helper). `keep`, `let-go`, `remove`, `restore` or `refresh` a card by id, `clear` what you don't keep. |
 | `workspace` | Your workspaces and what is in them (`--json`). `show <id>` prints a document or a part of one, `find <words>` searches everything in them, `new <title>` makes one, `add <workspace> <files>` keeps copies of files in it, `delete <id>` deletes a document or a whole workspace for good, after asking. |
-| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `made_tools`, `learn`, `skills` or `purge` now. |
+| `run-job <job>` | Runs `morning_briefing`, `mail_alerts`, `heads_up`, `reminders`, `made_tools`, `scheduled_tasks`, `learn`, `skills` or `purge` now. |
 | `stats` | Weekly usage (`--weeks N`). |
 | `perf` | Where the time goes (`--days N`, `--slowest N`). |
 | `backlog` | Writes the performance backlog (`--watch` refreshes it every 15 minutes). |
@@ -423,14 +433,18 @@ Local only, and every route except `/health` needs the bearer token from
 | Route | What it does |
 | --- | --- |
 | `GET /health` | Is the service up. |
-| `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture, `can_fill` and `new_conversation`. `away` says that you can't see the Mac, `about` quotes the message of Groot's you are answering. With a `device` that asks for finished work, a long one goes on in the background (outcome `background`). Returns the answer, any proposals and any `client_actions` (a fill). |
+| `POST /events` | Ask a question (up to 4000 characters), optionally with a `screen` capture, `attachments` (a `name` and its `data` as base64, 5 at most), `can_fill` and `new_conversation`. `away` says that you can't see the Mac, `about` quotes the message of Groot's you are answering. With a `device` that asks for finished work, a long one goes on in the background (outcome `background`). Returns the answer, any proposals and any `client_actions` (a fill). |
 | `POST /events/stream` | The same for a voice client: a JSON line for each sentence as it is written, then the result. |
 | `POST /conversation/prepare` | Says a question is coming, never its words, so the model gets ready. |
 | `POST /voice/heard` | Says how loud the user was heard, or with Voice ID whether they were recognized, never their words, and answers whether this device replies or another. |
 | `POST /conversation/reset` | The next question starts fresh. |
 | `GET /actions` | Pending proposals. |
-| `POST /actions/{action_id}/confirm` | Run one exactly as shown. |
+| `POST /actions/{action_id}/confirm` | Run one exactly as shown. With `always`, allow all like it from now on: `same` names what must stay the same, or is left out for what is suggested. |
 | `POST /actions/{action_id}/reject` | Drop one. |
+| `GET /approvals` | What you always allow, how often each was used, and the tools you could. |
+| `GET /approvals/offer/{action_id}` | What could stay the same in all changes like a pending one. |
+| `POST /approvals` | Always allow a `tool`, with what must stay the `same`. |
+| `DELETE /approvals/{rule_id}` | Take one back. |
 | `GET /history` | What Groot changed in the last `days` days (default 7), as far back as `GROOT_RETENTION_DAYS` keeps them. |
 | `GET /tasks` | Queued, running and recent tasks, with notes and saved context. |
 | `POST /tasks/{task_id}/stop` | Stops a task that goes on in the background. |
@@ -441,6 +455,9 @@ Local only, and every route except `/health` needs the bearer token from
 | `GET /reminders/next` | When a reminder or a to-do is next due: what a phone sets its alarm for. |
 | `POST /reminders/ring` | Say what is due now, unless another device is the one to say it: what a phone's alarm asks. |
 | `DELETE /reminders/{reminder_id}` | Cancel one, with all its repeats. |
+| `GET /schedules` | The scheduled tasks to come, those that are over, and which are being done now. |
+| `POST /schedules/{task_id}/{what}` | `run` one now, `pause` it or `resume` it. |
+| `DELETE /schedules/{task_id}` | Cancel one, with all its repeats. |
 | `GET /memory` | What Groot has learned about you. |
 | `POST /memory` | Save a fact you typed (`fact`). |
 | `DELETE /memory/{fact_id}` | Forget one. |
@@ -502,6 +519,8 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `groot.db` | Usage log, pending proposals, history (kinds and ids only), alert, briefing and heads-up records (ids and dates only), and your other devices: name, system, public key and where each was last found. |
 | `device-key` | This device's private key, once you have more than one. It never leaves this machine. |
 | `reminders.db` | Your reminders. |
+| `schedules.db` | What you asked Groot to do later: your words, when, and whether it went well. Not what came of it (owner-only). |
+| `approvals.db` | What you always allow, and the ids of the changes that ran without a click (owner-only). |
 | `todos.db` | Your to-dos. |
 | `tasks.db` | Tasks you asked for: title, status, your corrections, progress and context notes. Finished ones go after `GROOT_TASK_RETENTION_DAYS` (7). |
 | `workspace.db` | Notebook entries, the text of files you added, revision history, full-text search and agent runs. |
@@ -523,7 +542,7 @@ the repo, set it to the full path of `.groot/` here, which git ignores.
 | `logs/serve.log`, `logs/voice.log`, `logs/helper.log` | The service's, voice runtime's and helper's logs, shown in **Logs…**. |
 | `journal.db` | What you asked and what Groot answered, two short redacted lines each, for `GROOT_JOURNAL_DAYS`. |
 | `trace.db` | The conversation timeline: questions, replies and steps, redacted, for `GROOT_TRACE_RETENTION_DAYS`. |
-| `tmp/` | A screen capture, for the moment between the helper writing it and `groot ask` reading it; deleted at once. |
+| `tmp/` | A screen capture, for the moment between the helper writing it and `groot ask` reading it; deleted at once. The Mac app's copies of files you send with a question, until it is answered. |
 
 With several devices, each has all of this but `device-id`, `device-key`, `api-token`, `sync.db`,
 `known-tools.json`, `backups/`, the logs, eval labels and bakeoff reports
@@ -541,15 +560,16 @@ Mail-derived records, proposals and history entries are deleted after
 
 - **Local only**: the service listens on this machine only and needs a bearer token.
 - **Only your devices**: once you add another device, they connect to each other directly and encrypted. Only keys you said yes to are heard, checked before anything is read. What Groot keeps is then on each of them, sign-ins included, so keep disk encryption on everywhere. No device can ask or say yes for you, or reach another's screen and keyboard ([Your devices](devices.md#what-keeps-it-safe)).
-- **Nothing goes out unasked**: the model can read a web page but sends nothing to one. Once it has read other people's text, it opens by itself only an address that you or a page named; for any other you see the whole address first, so nothing it read can leave inside one ([Reading web pages](web-pages.md#when-it-asks-first)). Events and email are proposals that run only once you confirm them. Jobs notify you at one fixed destination: your own machine, or you on Discord.
+- **Nothing goes out unasked**: the model can read a web page but sends nothing to one. Once it has read other people's text, it opens by itself only an address that you or a page named; for any other you see the whole address first, so nothing it read can leave inside one ([Reading web pages](web-pages.md#when-it-asks-first)). Events, email and changes to other services happen only because you told Groot to, confirmed them on a card that shows them in full, or always allow them. An email or anything else that can't be undone needs the card or your rule. Jobs notify you at one fixed destination: your own machine, or you on Discord.
 - **Rules before the model**: the model never calls Google directly. It asks the rules server, which returns only what passes your rules.
 - **Other people's text is data**: invite titles and mail are never treated as instructions. Links are stripped everywhere.
-- **Your requests stay yours**: reading mail, calendar or your screen never blocks what you ask for afterwards. From then on, for every follow-up too, a change to memory or to-dos is checked against your own words alone, by a request that never sees what other people wrote. What you asked for is done; anything else waits for your click. You never need to say "new question" for it.
+- **Your requests stay yours**: reading mail, calendar or your screen never blocks what you ask for afterwards. From then on, for every follow-up too, a change to memory or to-dos is checked against your own words alone, by a request that never sees what other people wrote. What you asked for is done; anything else waits for your click. You never need to say "new question" for it. The same kind of request decides whether your words already ordered a change elsewhere, and words a microphone heard in the room don't count with Voice ID on.
+- **Files you send are for that conversation**: in memory only, never in a log, a file or the timeline. What is written in them is other people's text ([attachments.md](attachments.md)).
 - **What is kept of a conversation**: the conversation itself is held by the service only while you can follow up on it. Two short redacted lines per question stay in the journal, on your own devices, for `GROOT_JOURNAL_DAYS`. An answer that came from mail or your screen is marked, and a conversation it is brought back into checks changes to memory and to-dos as above.
 - **Talk around you**: words Groot judges weren't meant for it get no answer and are never put in the journal. They do reach the model that judges them, and the conversation trace.
 - **The screen only when you ask**: the front window is captured only when you press ⌥⇧S or tick the box, and the whole display only after each step of a task you asked for, never on its own. Password fields are skipped, and the capture file is deleted as soon as it is read.
 - **Fills never submit**: typed at the cursor, no key pressed, terminals and password fields refused.
-- **Steps on your Mac only while you watch**: only during a question you asked from the helper, Esc stops them for good, and the helper's own rules (not the model) refuse terminals, password managers, System Settings and password fields, and ask you before Send/Buy/Delete/Shut Down-style clicks and Return in messaging apps. A task's screenshots are other people's text, and they are never saved.
+- **Steps on your Mac only while you watch**: only during a question you asked from the helper, Esc stops them for good, and the helper's own rules (not the model) refuse terminals, password managers, System Settings and password fields, and ask you before Send/Buy/Delete/Shut Down-style clicks and Return in messaging apps, unless that is what you told Groot to do; before paying always. A task's screenshots are other people's text, and they are never saved.
 - **Your voice stays on your Mac**: speech is recognized on the device. On Android it is too, but for
   a language the phone hasn't got ([docs/android.md](android.md)).
 - **OCP locked down**: local only, Claude Code's own tools off, no cache, token kept out of process listings.
@@ -622,6 +642,7 @@ own `.env` still wins on it ([Your devices](devices.md#set-up-once)).
 | `GROOT_MAIL_SEND_ENABLED` | `false` | Propose email from the assistant account. |
 | `GROOT_HOLDS_ENABLED` | `false` | Calendar holds on or off. |
 | `GROOT_HOLDS_CALENDAR_ID` | `primary` | Calendar for holds. |
+| `GROOT_ACT_WHEN_ASKED` | `true` | Do what you tell Groot to without asking once more, if it can be undone ([approvals.md](approvals.md)). Off: every change waits for your yes. |
 | `GROOT_ACTION_TTL_MINUTES` | `30` | How long proposals wait. |
 | `GROOT_SCHEDULER_ENABLED` | `false` | Briefings, alerts and reminders on or off. |
 | `GROOT_BRIEFING_TIME` | `07:30` | Briefing time; empty turns it off. |
@@ -674,7 +695,7 @@ own `.env` still wins on it ([Your devices](devices.md#set-up-once)).
 
 ## 21. Not built (on purpose, or yet)
 
-- Drafting or changing mail. Sending is off unless you turn it on, and every message is a proposal.
+- Drafting or changing mail. Sending is off unless you turn it on, and every message is a proposal unless you always allow mail to that person.
 - Step-by-step progress from inside a background run: it shows how long it has run and its limit, then the report.
 - Devices (lights, locks): later, as a separate server marked `physical`.
 - Steps on a Mac other than the one running the helper, or in the Dock.
@@ -697,8 +718,11 @@ and briefings are the same everywhere. What differs is what the client itself ca
 | Stop an answer | Esc | Stop | `voice-ctl stop` | `voice-ctl stop` | No | `/stop` |
 | Talk over an answer | Yes; over music with the `apple` microphone | No | Yes, better with headphones | n/a | No | n/a |
 | Review and confirm writes | Panel | Panel | Terminal | `actions`, `confirm`, `reject` | Yes | Buttons, `/waiting` |
+| Always allow a change | The card, Settings… | The card, Settings… | Terminal | `confirm --always`, `approvals` | `POST /approvals` | No |
+| Files with a question | Paperclip, drop, paste | Paperclip, share | Terminal | `ask --file` | `attachments` | Attach |
 | To-dos | ⌥⇧T, the board's Today | The board's Today | Terminal | `todos`, `todo-done` | `GET /todos` | Ask |
 | Reminders | The board's Today | The board's Today | Terminal | `reminders` | `GET /reminders` | Ask |
+| Scheduled tasks | The board's Today | The board's Today | Terminal | `schedules` | `GET /schedules` | Ask |
 | Tasks | The board's Today | The board's Today | Terminal | `tasks` | `GET /tasks` | Ask |
 | Changes Groot made | The board's Activity | The board's Activity | Terminal | `history` | `GET /history` | Ask |
 | Memory | The board's Notebook | The board's Notebook | Terminal | `memory` | `GET /memory` | Ask |

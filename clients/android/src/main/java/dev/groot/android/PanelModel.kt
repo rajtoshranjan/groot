@@ -3,6 +3,7 @@
 // modes of it, never screens of their own.
 package dev.groot.android
 
+import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,8 +55,18 @@ class Reply(sent: JSONObject) {
     val goesOn = sent.text("outcome") == "background"
 }
 
+/** What the user decided about a write that waited for them. */
+sealed interface Decision {
+    data object Run : Decision
+    data object Reject : Decision
+    /** Run it, and from now on whatever is like it, where what is named here is the same. */
+    class Always(val kept: Set<String>) : Decision
+}
+
 class PanelModel(private val app: GrootApp) {
     val seedling = SeedlingModel()
+    /** What goes with the question being written. */
+    val attachments = Attachments(app.scope) { AttachmentFiles.copy(app, it) }
     private val speech = Speech(app)
 
     var mode by mutableStateOf<PanelMode>(PanelMode.Ask)
@@ -70,8 +81,10 @@ class PanelModel(private val app: GrootApp) {
     var afterAnswer: () -> Unit = {}
 
     /** One question, and the id its stop shares: a late stop never ends another. */
-    private class Turn(val question: String, val isSpoken: Boolean) {
+    private class Turn(val question: String, var files: List<Attachment>, val isSpoken: Boolean) {
         val id: String = UUID.randomUUID().toString().replace("-", "")
+        /** The question as the user sees it again. */
+        val shown = Attachments.named(question, files)
         var sent = false
         var isStopped = false
     }
@@ -93,19 +106,41 @@ class PanelModel(private val app: GrootApp) {
 
     private fun ask(asked: String, isSpoken: Boolean) {
         val question = asked.trim()
-        if (question.isEmpty()) return
+        // A file needs no words.
+        if (question.isEmpty() && attachments.files.isEmpty()) return
+        if (attachments.coming > 0) return keep(question)
         if (question.length > LONGEST) {
             mode = PanelMode.Problem("That is ${question.length} characters long, and Groot takes up to $LONGEST at once.")
             return
         }
         speech.hush()
         makeWay()
-        val mine = Turn(question, isSpoken)
+        val mine = Turn(question, attachments.hand(), isSpoken)
         turn = mine
         draft = ""
-        mode = PanelMode.Thinking(question)
+        mode = PanelMode.Thinking(mine.shown)
         seedling.state = SeedlingState.THINKING
-        app.scope.launch { Awake.during { answer(mine) } }
+        app.scope.launch {
+            Awake.during { answer(mine) }
+            AttachmentFiles.discard(mine.files)
+        }
+    }
+
+    /** What goes along is still being copied: what was said waits for it in the field. */
+    private fun keep(question: String) {
+        draft = question
+        if (mode !is PanelMode.Listening) return
+        seedling.state = SeedlingState.IDLE
+        mode = PanelMode.Ask
+    }
+
+    /** Puts a question back to be asked again, unless the user is writing something else. */
+    private fun giveBack(mine: Turn) {
+        if (draft.isNotEmpty()) return
+        draft = mine.question
+        if (!attachments.isEmpty) return
+        attachments.giveBack(mine.files)
+        mine.files = emptyList()
     }
 
     private suspend fun answer(mine: Turn) {
@@ -118,33 +153,34 @@ class PanelModel(private val app: GrootApp) {
         if (!app.isAwake) {
             turn = null
             seedling.state = SeedlingState.IDLE
-            if (draft.isEmpty()) draft = mine.question
+            giveBack(mine)
             mode = PanelMode.Problem(app.trouble, isGroots = true)
             return
         }
         mine.sent = true
-        val output = Groot.ask(JSONObject().put("text", mine.question).put("voice_turn", mine.id))
+        val question = JSONObject().put("text", mine.question).put("voice_turn", mine.id)
+        val output = Groot.ask(question.put("files", JSONArray(mine.files.map { it.file.path })))
         val reply = output.read { Reply(JSONObject(it)) }
         if (reply?.goesOn == true) goOn()
         afterAnswer()
         refreshWaiting()
         // It made way for another question. Done all the same, its answer still counts.
         if (turn !== mine) {
-            if (reply?.isDone == true) finished(reply, mine.question)
+            if (reply?.isDone == true) finished(reply, mine.shown)
             return
         }
         turn = null
         if (mine.isStopped) return
         if (reply == null) {
             seedling.state = SeedlingState.ERROR
-            if (draft.isEmpty()) draft = mine.question
+            giveBack(mine)
             mode = PanelMode.Problem("Groot couldn't answer. ${output.error}", isGroots = true)
             return
         }
         seedling.state = SeedlingState.IDLE
-        mode = PanelMode.Answered(Answer(mine.question, reply.text, reply.note, reply.proposals))
+        mode = PanelMode.Answered(Answer(mine.shown, reply.text, reply.note, reply.proposals))
         // Of work that goes on, how it ended is told: one notification is enough.
-        if (!app.isVisible && !reply.goesOn) Notices.answer(mine.question, reply.text)
+        if (!app.isVisible && !reply.goesOn) Notices.answer(mine.shown, reply.text)
         if (mine.isSpoken && reply.speak && Choices.spokenResponses) say(reply.text)
     }
 
@@ -162,7 +198,7 @@ class PanelModel(private val app: GrootApp) {
         val mine = turn ?: return
         mine.isStopped = true
         turn = null
-        if (draft.isEmpty()) draft = mine.question
+        giveBack(mine)
         mode = PanelMode.Ask
         app.scope.launch {
             seedling.state = SeedlingState.STOPPED
@@ -231,15 +267,18 @@ class PanelModel(private val app: GrootApp) {
     }
 
     /** Runs or rejects a reviewed write, exactly as it was shown. */
-    fun decide(proposal: Proposal, run: Boolean) {
+    fun decide(proposal: Proposal, decision: Decision) {
         waiting = waiting.filter { it.id != proposal.id }
-        mode = PanelMode.Running(if (!run) "Rejecting it…" else if (proposal.opensAddress) "Opening it…" else "Running it…")
+        val isRejected = decision is Decision.Reject
+        mode = PanelMode.Running(if (isRejected) "Rejecting it…" else if (proposal.opensAddress) "Opening it…" else "Running it…")
         seedling.state = SeedlingState.THINKING
+        val always = if (decision is Decision.Always) AlwaysOffer.arguments(decision.kept) else emptyList()
         app.scope.launch {
             val output = Awake.during {
-                if (run) Groot.run("confirm", proposal.id, "--json") else Groot.run("reject", proposal.id)
+                if (isRejected) Groot.run("reject", proposal.id)
+                else Groot.run("confirm", proposal.id, "--json", *always.toTypedArray())
             }
-            val result = if (run) ran(proposal, output) else rejected(output)
+            val result = if (isRejected) rejected(output) else ran(proposal, output)
             seedling.state = if (result.failed) SeedlingState.ERROR else SeedlingState.IDLE
             if (mode is PanelMode.Running) mode = result else later.add(result)
             if (!app.isVisible) Notices.answer(result.title, result.text)
@@ -261,9 +300,11 @@ class PanelModel(private val app: GrootApp) {
         else PanelMode.Result("Couldn't reject it", "Couldn't reject it. ${output.error}", failed = true)
 
     /** What was shared from another app, to say something about before it is asked. */
-    fun take(text: String) {
+    fun take(text: String, files: List<Uri>) {
+        if (text.isBlank() && files.isEmpty()) return
         close()
-        draft = text.trim()
+        if (text.isNotBlank()) draft = text.trim()
+        attachments.add(files)
         focus()
     }
 
@@ -279,7 +320,7 @@ class PanelModel(private val app: GrootApp) {
         if (turn == null) seedling.state = SeedlingState.IDLE
         if (mode is PanelMode.Listening) draft = ""
         val pending = turn
-        mode = later.removeFirstOrNull() ?: if (pending == null) PanelMode.Ask else PanelMode.Thinking(pending.question)
+        mode = later.removeFirstOrNull() ?: if (pending == null) PanelMode.Ask else PanelMode.Thinking(pending.shown)
     }
 
     // In the background
@@ -320,10 +361,12 @@ class PanelModel(private val app: GrootApp) {
         if (isInUse) later.add(answered) else mode = answered
     }
 
+    private val isWriting get() = draft.isNotEmpty() || !attachments.isEmpty
+
     private val isInUse: Boolean
         get() = when (val shown = mode) {
-            PanelMode.Ask, is PanelMode.Problem -> draft.isNotEmpty()
-            is PanelMode.Answered -> draft.isNotEmpty() || shown.answer.waiting.isNotEmpty() || seedling.state == SeedlingState.SPEAKING
+            PanelMode.Ask, is PanelMode.Problem -> isWriting
+            is PanelMode.Answered -> isWriting || shown.answer.waiting.isNotEmpty() || seedling.state == SeedlingState.SPEAKING
             else -> true
         }
 

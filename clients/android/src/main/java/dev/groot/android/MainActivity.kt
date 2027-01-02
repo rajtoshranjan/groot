@@ -1,7 +1,7 @@
 // The app's one screen: the board, with the panel at its foot, and the settings over it. What
 // it shows belongs to the app (GrootApp.kt), so turning the phone or coming back loses
 // nothing. The ways in from outside end here too: the assistant button, the tile, the
-// widget and text shared from another app.
+// widget, and what is shared from another app.
 package dev.groot.android
 
 import android.Manifest
@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color.TRANSPARENT
+import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
@@ -96,13 +97,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun take(intent: Intent) {
-        if (intent.action in setOf(ASK, LISTEN, Intent.ACTION_ASSIST, Intent.ACTION_SEND)) groot.settings.close()
+        // Opened again from the recent apps: what it was first opened for is done.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        if (intent.action in setOf(ASK, LISTEN, Intent.ACTION_ASSIST) + SHARES) groot.settings.close()
         when (intent.action) {
             ASK -> groot.panel.focus()
             LISTEN, Intent.ACTION_ASSIST -> listen()
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.let(groot.panel::take)
+            in SHARES -> groot.panel.take(intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty(), shared(intent))
         }
     }
+
+    private fun shared(intent: Intent): List<Uri> =
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else listOfNotNull(intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java))
 
     private fun listen() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) groot.panel.listen()
@@ -120,6 +128,7 @@ class MainActivity : ComponentActivity() {
         const val ASK = "dev.groot.android.ASK"
         /** Opens Groot listening. */
         const val LISTEN = "dev.groot.android.LISTEN"
+        private val SHARES = setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
 
         fun intent(context: Context, action: String): Intent =
             Intent(context, MainActivity::class.java).setAction(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

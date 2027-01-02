@@ -3,8 +3,8 @@
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from datetime import datetime, timedelta, tzinfo
 from functools import partial
 from typing import Annotated, Any, Literal, TypeAlias
@@ -17,6 +17,7 @@ from groot.api.auth import read_token, require_token
 from groot.bootstrap import Services, open_services, talk_on_discord
 from groot.config import Settings
 from groot.core.actions import ActionError, ActionResult
+from groot.core.approvals import ApprovalError
 from groot.core.board import BoardView
 from groot.core.devices import DevicesView
 from groot.core.events import EventResult, JobName, Proposal, TimerEvent, UserMessage
@@ -119,12 +120,30 @@ class NextReminder(BaseModel):
     at: datetime | None
 
 
+class Always(BaseModel):
+    """Said with a yes to one change: all like it run from now on. `same` names what has to
+    stay as it is in this one; None is what Groot suggests."""
+
+    same: list[str] | None = None
+
+
+class Yes(BaseModel):
+    always: Always | None = None
+
+
+class NewRule(BaseModel):
+    tool: str
+    # What has to stay the same, as the user typed it.
+    same: dict[str, str] = {}
+
+
 class HistoryItem(BaseModel):
     at: datetime
     what: str
     detail: str
     confirmed: bool
     failed: bool
+    allowed: str
 
     @classmethod
     def of(cls, entry: HistoryEntry) -> "HistoryItem":
@@ -134,7 +153,17 @@ class HistoryItem(BaseModel):
             detail=entry.detail,
             confirmed=entry.confirmed,
             failed=entry.failed,
+            allowed=entry.allowed,
         )
+
+
+@contextmanager
+def _refused() -> Iterator[None]:
+    """Tells the client why something it was clicked for can't be."""
+    try:
+        yield
+    except (ApprovalError, ToolError) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
 
 
 def create_app(
@@ -271,7 +300,10 @@ def create_app(
         return [Proposal.of(a) for a in svc.actions.pending(now())]
 
     @app.post("/actions/{action_id}/confirm", dependencies=protected)
-    async def confirm_action(action_id: str, svc: Svc) -> ActionOutcome:
+    async def confirm_action(action_id: str, svc: Svc, yes: Yes | None = None) -> ActionOutcome:
+        if yes is not None and yes.always is not None:
+            with _refused():
+                svc.approvals.allow(action_id, yes.always.same, now())
         try:
             result = await svc.actions.confirm(action_id, now())
         except ActionError as exc:
@@ -287,6 +319,30 @@ def create_app(
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
         svc.handler.decided(result, now())
         return ActionOutcome.of(result, settings.tz)
+
+    @app.get("/approvals", dependencies=protected)
+    async def list_approvals(svc: Svc) -> dict[str, Any]:
+        """What the user always allows, and the tools they can always allow."""
+        return svc.approvals.listing()
+
+    @app.get("/approvals/offer/{action_id}", dependencies=protected)
+    async def offer_approval(action_id: str, svc: Svc) -> dict[str, Any]:
+        """What could stay the same in all changes like this one."""
+        with _refused():
+            return svc.approvals.offer(action_id)
+
+    @app.post("/approvals", dependencies=protected)
+    async def add_approval(rule: NewRule, svc: Svc) -> dict[str, str]:
+        with _refused():
+            return {"id": svc.approvals.add(rule.tool, rule.same, now()).id}
+
+    @app.delete(
+        "/approvals/{rule_id}", dependencies=protected, status_code=status.HTTP_204_NO_CONTENT
+    )
+    async def remove_approval(rule_id: str, svc: Svc) -> Response:
+        with _refused():
+            svc.approvals.remove(rule_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get("/history", dependencies=protected)
     async def history(svc: Svc, days: Annotated[int, Query(ge=1)] = 7) -> list[HistoryItem]:
@@ -362,6 +418,28 @@ def create_app(
             await svc.reminders.cancel(reminder_id)
         except ToolError as exc:
             raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.get("/schedules", dependencies=protected)
+    async def list_scheduled(svc: Svc) -> dict[str, list[dict[str, Any]]]:
+        """What Groot will do later, the next first, and what it did for the last time."""
+        return await svc.schedules.listing()
+
+    @app.post("/schedules/{task_id}/{what}", dependencies=protected, status_code=204)
+    async def change_scheduled(
+        task_id: str, what: Literal["run", "pause", "resume"], svc: Svc
+    ) -> Response:
+        with _refused():
+            if what == "run":
+                await svc.schedules.start(task_id)
+            else:
+                await svc.schedules.turn(task_id, on=what == "resume")
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    @app.delete("/schedules/{task_id}", dependencies=protected, status_code=204)
+    async def cancel_scheduled(task_id: str, svc: Svc) -> Response:
+        with _refused():
+            await svc.schedules.cancel(task_id)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @app.get("/memory", dependencies=protected)

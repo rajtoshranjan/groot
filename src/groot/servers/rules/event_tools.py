@@ -1,8 +1,8 @@
 """Event tools: new, moved and cancelled events on your own calendars.
 
 These are writes. The registry marks them reversible_write (create, update) and
-irreversible_write (delete), so the agent loop turns every call into a proposal
-you must confirm before it runs.
+irreversible_write (delete): the agent loop adds or changes one only when you told it
+to, and proposes everything else for you to confirm.
 """
 
 from datetime import datetime, timedelta
@@ -46,7 +46,7 @@ def register_event_tools(server: MCPServer, writer: CalendarWriter, tz: ZoneInfo
         location: str = "",
         attendees: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Add an event to the user's calendar. Needs the user's confirmation.
+        """Add an event to the user's calendar.
 
         `start` and `end` are local ISO 8601 date-times with no offset. Each
         address in `attendees` is invited by email, so add guests only when the
@@ -76,7 +76,7 @@ def register_event_tools(server: MCPServer, writer: CalendarWriter, tz: ZoneInfo
         end: str = "",
         location: str = "",
     ) -> dict[str, Any]:
-        """Rename, move or relocate an event. Needs the user's confirmation.
+        """Rename, move or relocate an event.
 
         `event_id` and `calendar` come from schedule or find_events, and so do
         `current_title` and `current_start` (local ISO 8601), which show the user

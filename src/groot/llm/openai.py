@@ -39,7 +39,9 @@ if TYPE_CHECKING:
         FunctionToolParam,
         Response,
         ResponseFunctionCallOutputItemListParam,
+        ResponseInputImageParam,
         ResponseInputItemParam,
+        ResponseInputMessageContentListParam,
         ResponseInputParam,
         ResponsesServerEvent,
         ResponseStreamEvent,
@@ -287,19 +289,14 @@ class OpenAISession(LLMSession):
         self._pending: ResponseInputParam = []
         self._previous_id: str | None = None
 
-    def add_user_text(self, text: str, image: ImageInput | None = None) -> None:
-        if image is None:
+    def add_user_text(
+        self, text: str, image: ImageInput | None = None, files: Sequence[ImageInput] = ()
+    ) -> None:
+        shown = [*files, *([image] if image else [])]
+        if not shown:
             self._pending.append({"role": "user", "content": text})
             return
-        self._pending.append(
-            {
-                "role": "user",
-                "content": [
-                    {"type": "input_text", "text": text},
-                    {"type": "input_image", "image_url": image.data_url, "detail": "auto"},
-                ],
-            }
-        )
+        self._pending.append({"role": "user", "content": user_parts(text, shown)})
 
     def add_tool_outcomes(self, outcomes: Sequence[ToolOutcome]) -> None:
         # The transcript lives on OpenAI's side (previous_response_id), so a
@@ -331,6 +328,18 @@ class OpenAISession(LLMSession):
 
     def adopt(self, turn: ModelTurn) -> None:
         self._pending.extend(adopted(turn))
+
+
+def user_parts(text: str, images: Sequence[ImageInput]) -> ResponseInputMessageContentListParam:
+    """What the user says with pictures. Shared with the ChatGPT-plan adapter."""
+    return [
+        {"type": "input_text", "text": text},
+        *(_picture(image) for image in images),
+    ]
+
+
+def _picture(image: ImageInput) -> ResponseInputImageParam:
+    return {"type": "input_image", "image_url": image.data_url, "detail": "auto"}
 
 
 def adopted(turn: ModelTurn) -> list[ResponseInputItemParam]:

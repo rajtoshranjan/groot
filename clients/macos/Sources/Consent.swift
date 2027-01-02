@@ -1,15 +1,18 @@
 // The yes the user has already given, so no step is asked about twice.
 //
-// It comes from one of two places: their yes to the card Groot put up right
-// before the step, or their own words, when all they say is to send what is on
-// the screen ("submit it"). Words never stand in for a yes to deleting, paying
-// or anything else that isn't sending. An open microphone hears other people
-// too, so words it picked up count only while the cursor is in a message Groot
-// has just typed, still exactly as it typed it.
+// It comes from one of three places. Their yes to the card Groot put up right
+// before the step. Their own words, when all they say is to send what is on the
+// screen ("submit it"): an open microphone hears other people too, so words it
+// picked up count only while the cursor is in a message Groot has just typed,
+// still exactly as it typed it. Or the task itself, when the service has checked
+// that what they asked for orders this step (agent/asked.py): that never stands
+// in for a yes to paying, nor words an open microphone picked up for one to
+// deleting or to shutting down, and with Voice ID on those count for nothing.
 //
 // It covers one step, of the kind they said yes to, in the window they said it
-// about, and only while nothing has changed what would go out. Any other
-// answer, or anything else they say to the task, ends it.
+// about, and only while nothing has changed what would go out. "Yes to all like
+// this", a click on the card, covers every step of that kind in that window.
+// Any other answer, or anything else they say to the task, ends both.
 
 import CoreGraphics
 import Foundation
@@ -39,6 +42,10 @@ struct Consent {
     ]
 
     private var given: (commit: Commit, place: Place)?
+    /// What they said yes to all of.
+    private var all: [(commit: Commit, place: Place)] = []
+    /// How what they last said reached Groot.
+    private var heard = (deliberate: false, protected: true)
     private var draft: (typed: Draft, at: ContinuousClock.Instant)?
 
     /// The user said something to Groot, a question or a word to the running
@@ -49,7 +56,8 @@ struct Consent {
         saying words: String, deliberate: Bool, in place: Place?, field: () -> String?, protectedMic: Bool = false,
         at now: ContinuousClock.Instant = .now
     ) {
-        given = nil
+        end()
+        heard = (deliberate, protectedMic)
         guard !protectedMic, let place, SpokenAnswer.ordersSending(words) else { return }
         if deliberate || isDraft(in: place, field: field, at: now) { given = (.send, place) }
     }
@@ -59,16 +67,42 @@ struct Consent {
         return field() == draft.typed.text
     }
 
+    /// Whether the order the service found in their words is a yes to a step of this
+    /// kind: it then stands like one. A step that commits to nothing needs none, and
+    /// its own check still asks should it turn out to.
+    mutating func ordered(_ commit: Commit?, in place: Place?) -> Bool {
+        guard !heard.protected else { return false }
+        switch commit {
+        case .pay: return false
+        case .remove, .system: guard heard.deliberate else { return false }
+        case .send: break
+        case nil: return true
+        }
+        if let commit, let place { given = (commit, place) }
+        return true
+    }
+
     /// They answered a card about a step of this kind. Only a yes stands.
     mutating func answered(_ answer: CardAnswer, to commit: Commit?, in place: Place?) {
         given = nil
-        if answer == .yes, let commit, let place { given = (commit, place) }
+        switch answer {
+        case .yes, .all:
+            guard let commit, let place else { return }
+            given = (commit, place)
+            if answer == .all, Self.mayCoverAll(commit) { all.append((commit, place)) }
+        case .no, .said: all = []
+        }
+    }
+
+    /// Whether a card about it may offer a yes to all like it: never to paying.
+    static func mayCoverAll(_ commit: Commit?) -> Bool {
+        commit != nil && commit != .pay
     }
 
     /// Whether they have said yes to a step of this kind, right here.
     func covers(_ commit: Commit?, in place: Place?) -> Bool {
-        guard let given, let commit, let place else { return false }
-        return given == (commit, place)
+        guard let commit, let place else { return false }
+        return given.map { $0 == (commit, place) } == true || all.contains { $0 == (commit, place) }
     }
 
     /// The step a yes was for is being done: it covers no other.
@@ -86,7 +120,10 @@ struct Consent {
     }
 
     /// The task is over or was stopped.
-    mutating func end() { given = nil }
+    mutating func end() {
+        given = nil
+        all = []
+    }
 
     /// Part of `Groot --self-test`.
     static func selfTest() -> Bool {
@@ -104,6 +141,14 @@ struct Consent {
             in place: Place = chat, field: String? = nil, later: Duration = .zero
         ) {
             consent.begin(saying: words, deliberate: named, in: place, field: { field }, at: now + later)
+        }
+        /// Whether a step the service found in their words goes ahead without a card.
+        func ordered(_ commit: Commit?, deliberate: Bool = true, protectedMic: Bool = false) -> Bool {
+            var consent = Consent()
+            consent.begin(
+                saying: "clear out my drafts and tell Sam", deliberate: deliberate, in: chat, field: { nil },
+                protectedMic: protectedMic)
+            return consent.ordered(commit, in: chat)
         }
         /// Typed by Groot, then "submit it" heard by the open microphone.
         func overhear(field: String?, in place: Place = chat, later: Duration = .zero, _ between: (inout Consent) -> Void = { _ in })
@@ -149,6 +194,35 @@ struct Consent {
             ("a yes, used once", !covered { $0.answered(.yes, to: .send, in: chat); $0.used(for: .send, in: chat) }),
             ("a no to any card ends an order to send", !covered { say(&$0); $0.answered(.no, to: .remove, in: chat) }),
             ("other words to any card end it", !covered { say(&$0); $0.answered(.said("to Sam"), to: nil, in: chat) }),
+
+            ("the task orders sending", ordered(.send)),
+            ("the task orders deleting", ordered(.remove)),
+            ("the task orders shutting down", ordered(.system)),
+            ("the task never orders paying", !ordered(.pay)),
+            ("the task orders what commits to nothing", ordered(nil)),
+            ("the task, heard in the room, orders sending", ordered(.send, deliberate: false)),
+            ("the task, heard in the room, never orders deleting", !ordered(.remove, deliberate: false)),
+            ("the task, heard in the room, never orders shutting down", !ordered(.system, deliberate: false)),
+            ("an open microphone orders nothing with Voice ID", !ordered(.send, protectedMic: true)),
+            ("an open microphone orders not even a harmless step with Voice ID", !ordered(nil, protectedMic: true)),
+            ("nothing is ordered before anything was said", !covered { _ = $0.ordered(.send, in: chat) }),
+            ("an order is a yes to its step", covered(.remove) { say(&$0, "clear it"); _ = $0.ordered(.remove, in: chat) }),
+            ("an order is no yes elsewhere", !covered(in: other) { say(&$0, "tell Sam"); _ = $0.ordered(.send, in: chat) }),
+            ("an order, used once", !covered {
+                say(&$0, "tell Sam"); _ = $0.ordered(.send, in: chat); $0.used(for: .send, in: chat) }),
+
+            ("a yes to all, used once", covered { $0.answered(.all, to: .send, in: chat); $0.used(for: .send, in: chat) }),
+            ("a yes to all, after other steps", covered {
+                $0.answered(.all, to: .send, in: chat); $0.after("click", changed: true); $0.after("type", changed: true) }),
+            ("a yes to all of another kind", !covered(.remove) { $0.answered(.all, to: .send, in: chat) }),
+            ("a yes to all in another window", !covered(in: other) { $0.answered(.all, to: .send, in: chat) }),
+            ("a yes to all never covers a second payment", !covered(.pay) {
+                $0.answered(.all, to: .pay, in: chat); $0.used(for: .pay, in: chat) }),
+            ("a yes to all, then a no to a card", !covered {
+                $0.answered(.all, to: .send, in: chat); $0.answered(.no, to: .remove, in: chat) }),
+            ("a yes to all, then anything else said", !covered {
+                $0.answered(.all, to: .send, in: chat); say(&$0, "what's the weather") }),
+            ("a yes to all, then a stop", !covered { $0.answered(.all, to: .send, in: chat); $0.end() }),
 
             ("then Groot typed", !covered { say(&$0); $0.after("type", changed: true, typed: typed) }),
             ("then a click", !covered { say(&$0); $0.after("click", changed: true) }),

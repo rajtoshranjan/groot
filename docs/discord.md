@@ -6,8 +6,11 @@ notification arrives in the same chat.
 
 ```
 You    move my 3pm with Sam to tomorrow
-Groot  I can move it to Mon 15:00. It waits for your OK.
-       Update event                         [Run] [Cancel]
+Groot  Done, it's Mon 15:00 now.
+
+You    and cancel the standup
+Groot  That can't be undone, so it waits for your OK.
+       Delete event                         [Run] [Cancel]
 You    (press Run)
 Groot  Done.
 
@@ -47,7 +50,9 @@ On Discord, allow notifications for the bot's messages on your phone.
 
 - **Ask anything you would type.** It is the same conversation as at your computer, so
   you can go on with what you had just been talking about.
-- **Say yes or no.** Email, calendar changes and the like are shown in full with **Run**
+- **Send files and pictures** with a question, or by themselves: up to 5, 20 MB each
+  ([what it can read](attachments.md#what-it-can-read)).
+- **Say yes or no.** Email, and changes you didn't ask for, are shown in full with **Run**
   and **Cancel**. Run does exactly what was shown, once. What you were asked at the
   computer can be decided here, and the other way round.
 - **Answer a notification.** Write right after it, or use Discord's **Reply** on an older
@@ -65,7 +70,9 @@ On Discord, allow notifications for the bot's messages on your phone.
 
 - **Control the computer**, read its screen or type into a field. That needs you in front
   of it, where you can see it and press Esc.
-- **Read files, pictures or voice messages.** Only text.
+- **Listen to voice messages.** Only text, files and pictures.
+- **Always allow something.** That is set at your computer or on the phone
+  ([how](approvals.md#what-you-always-allow)).
 - **Answer while its computer sleeps.** What you wrote meanwhile is answered once it
   wakes. For answers at any time, run Groot on an [always-on box](always-on.md).
 - **Send links you can tap.** An address is shown without its `https://`. Chat apps can

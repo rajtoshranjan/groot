@@ -1,6 +1,6 @@
-// The board's Today: your to-dos, the reminders still to come, and what Groot is doing,
-// after the Mac's BoardToday, Todos, Reminders and Tasks. You tick, cancel and stop here;
-// adding is a matter of telling Groot.
+// The board's Today: your to-dos, the reminders still to come, what Groot will do later by
+// itself, and what it is doing, after the Mac's BoardToday, Todos, Reminders and Tasks. You
+// tick, cancel and stop here; adding is a matter of telling Groot.
 package dev.groot.android
 
 import androidx.compose.foundation.clickable
@@ -44,11 +44,7 @@ class Reminder(sent: JSONObject) {
     val text = sent.text("text")
     val at = Moments.listed(sent.text("at"))
     val repeats = !sent.isNull("repeats")
-    /** "Every weekday at 11:00, until 30 Jan 2026". */
-    val rhythm: String? = sent.textOrNull("repeats")?.let { words ->
-        val until = sent.textOrNull("until")?.let(Moments::date)
-        words.replaceFirstChar(Char::uppercase) + if (until == null) "" else ", until $until"
-    }
+    val rhythm = Moments.rhythm(sent.textOrNull("repeats"), sent.textOrNull("until"))
 }
 
 class GrootTask(sent: JSONObject) {
@@ -119,12 +115,15 @@ class TodayModel(app: GrootApp) {
     val reminders = Listing("Couldn't load your reminders.", listOf("reminders", "--json")) {
         JSONArray(it).objects().map(::Reminder)
     }
+    val scheduled = Listing("Couldn't load what is scheduled.", listOf("schedules", "--json")) {
+        JSONObject(it).objects("scheduled").map(::ScheduledTask)
+    }
     val tasks = Listing("Couldn't load your tasks.", listOf("tasks", "--json")) { TaskBoard(JSONObject(it)) }
     val leaving = Leaving(scope)
     private val replan: suspend () -> Unit = { Alarms.plan(app) }
 
     suspend fun reload() = coroutineScope {
-        for (list in listOf(todos, reminders, tasks)) launch { list.reload() }
+        for (list in listOf(todos, reminders, scheduled, tasks)) launch { list.reload() }
     }
 
     fun done(todo: Todo) = leaving.takeOff(todo.id) {
@@ -138,6 +137,21 @@ class TodayModel(app: GrootApp) {
         Groot.run("reminders", "cancel", reminder.id)
         reminders.reload()
         replan()
+    }
+
+    fun cancel(task: ScheduledTask) = leaving.takeOff(task.id) {
+        // It may just have been done for the last time: the list says so.
+        Groot.run("schedules", "cancel", task.id)
+        scheduled.reload()
+    }
+
+    /** Does it now, pauses it or goes on with it. */
+    fun turn(task: ScheduledTask, how: String) {
+        scope.launch {
+            val output = Groot.run("schedules", how, task.id)
+            scheduled.reload()
+            if (!output.ok) scheduled.problem = output.error
+        }
     }
 
     /** Stops one that goes on in the background. */
@@ -164,6 +178,13 @@ fun TodayView(model: TodayModel) = LibraryList {
             ReminderRow(reminder, reminder.id in model.leaving, { model.cancel(reminder) }) { model.leaving.undo(reminder.id) }
         }
     }
+    val scheduled = model.scheduled.content
+    LibraryHeading("Scheduled", scheduled.orEmpty().count { it.id !in model.leaving })
+    Part(model.scheduled, "Nothing to come. Say “Every weekday at 8, tell me which mail needs an answer”.", scheduled?.isEmpty()) {
+        for (task in scheduled.orEmpty()) {
+            ScheduledRow(task, task.id in model.leaving, { model.turn(task, it) }, { model.cancel(task) }) { model.leaving.undo(task.id) }
+        }
+    }
     val board = model.tasks.content
     LibraryHeading("Tasks", board?.tasks.orEmpty().count { it.isOpen })
     if (model.tasks.problem.isNotEmpty()) LibraryProblem(model.tasks.problem)
@@ -182,7 +203,7 @@ private fun Part(list: Listing<*>, none: String, isEmpty: Boolean?, rows: @Compo
 
 /** What waits out its Undo is struck through. */
 @Composable
-private fun Leavable(text: String, isLeaving: Boolean) = Text(
+fun Leavable(text: String, isLeaving: Boolean) = Text(
     text, style = Typeface.body, color = if (isLeaving) Palette.current.secondary else Palette.current.text,
     textDecoration = if (isLeaving) TextDecoration.LineThrough else null,
 )

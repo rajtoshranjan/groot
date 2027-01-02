@@ -22,9 +22,9 @@ a title, short summary, Markdown body, revision and structured metadata.
 | `workspace__find` | Start with `kind=space` for summaries, document counts and latest titles. Filter by space or document id, entry type, status, tag, parent, backlink, inclusive due dates or query words. Follow `next_offset`. |
 | `workspace__read` | Read just one document body, section, item or report by `ref`. Pages default to 6,000 characters. |
 | `workspace__edit` | Create with kind and title. Supply a space id as the container for a document or a document id for a section or item. Pass `ref` to update only supplied fields, move entries or append to a log. |
-| `workspace__start_run` | Propose a brief, provider, destination space id, report title, optional web search, notebook entries and files. `resumes` names an interrupted run it takes up. |
+| `workspace__start_run` | Start an agent with a brief, provider, destination space id, report title, optional web search, notebook entries and files. `resumes` names an interrupted run it takes up. |
 | `workspace__runs` | Check a run id or page through recent runs, optionally in one space. A running one shows its minutes so far and its limit. Read the returned `report` id with `workspace__read`. |
-| `workspace__cancel_run` | Propose stopping an active run by id. |
+| `workspace__cancel_run` | Stop an active run by id. |
 
 For an open task list, use `entry_type=task`, `view=open`, the space id and
 `due_from` and `due_to` in local YYYY-MM-DD format. Closed statuses are `done`,
@@ -81,16 +81,18 @@ To allow file inputs, set `GROOT_AGENT_ROOT` in Settings or the service's
 `.env` to an absolute directory containing shareable source, then restart the
 service. Leave it empty to disable file sharing. For the cache example, with
 `GROOT_AGENT_ROOT=/work`, the proposed directory is `library` and the file
-is `src/cache.py`. The file is read at confirmation time. Review its contents
-before approving. Use a folder free of secrets. The file checks cannot detect
+is `src/cache.py`. The file is read when the run starts. Review its contents
+before you ask for it. Use a folder free of secrets. The file checks cannot detect
 credentials embedded in source code.
 
-- Inspect the exact proposal in the helper or with `groot actions`. Confirm
-  using the helper or `groot confirm <action-id>`. This authorizes provider
+- "Ask Codex to compare these two" starts the run: you asked for it
+  ([when Groot asks](approvals.md)). One Groot suggests, or with files or a search you didn't
+  mention, waits for you in the helper or with `groot actions`, shown in full. Stopping one goes
+  the same way. A yes, or asking, authorizes provider
   usage for **one run**, including possible charges and search when requested.
   Usage has no dollar cap. Search queries can leave the provider, so use web
-  search only for public material. Cancellation also needs confirmation.
-- The worker sees only what the proposal lists: the brief, up to 40 notebook
+  search only for public material.
+- The worker sees only what it was started with, which Activity lists: the brief, up to 40 notebook
   entries and up to 40 named UTF-8 files, 256 KB in all, as data on stdin. It
   can't open your notebook, a repository or a pull request, so Groot attaches the
   report it is to check, or saves the diff as an entry first. Each entry is shown
@@ -104,7 +106,7 @@ credentials embedded in source code.
   patch or forwards a worker request to send, delete, purchase or push.
   Use a trusted CLI installation and review any organization-managed policies.
   This relies on each CLI enforcing its controls, without an additional VM.
-- With [several devices](devices.md#work-for-another-device), a run goes to one that has the CLI, once you confirm it. If none is there it
+- With [several devices](devices.md#work-for-another-device), a run goes to one that has the CLI. If none is there it
   waits, and starts by itself when one is there together with the device you asked on. **Settings → Devices** and `groot devices` list what waits, and cancel it. After
   a week it is dropped. Files are read on the device where you asked, inside its own `GROOT_AGENT_ROOT`.
 - Two runs can work at once on each device. Each has 30 minutes and a 500,000-byte report
@@ -114,8 +116,7 @@ credentials embedded in source code.
   run ended: finished, failed or interrupted. A run you cancelled says nothing.
 - Service shutdown stops workers, and those runs show as **interrupted**. Groot
   never restarts billable work by itself. Say "pick that run up again" and it
-  proposes the same brief, entries, files and settings, linked to the first run, for you
-  to confirm. The run starts from the beginning: the CLIs keep no partial work.
+  starts one with the same brief, entries, files and settings, linked to the first. The run starts from the beginning: the CLIs keep no partial work.
 
 ## Storage and backup
 

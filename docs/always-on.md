@@ -116,7 +116,7 @@ for your OK. A second shortcut shows each one in full and asks:
 5. Under `Run`, **Get Contents of URL**: `https://<box>.<tailnet>.ts.net/actions/<Dictionary Value>/confirm`, method POST, the same header, then **Show Result**.
 6. Under `Reject`, the same with `/reject`. Leave `Later` empty.
 
-It runs exactly what is stored, and each action only once. If `tainted` is true,
+What you asked for and can be undone is done without this ([when Groot asks](approvals.md)). It runs exactly what is stored, and each action only once. If `tainted` is true,
 Groot had read other people's text before proposing it: check it is what you want.
 `GET /todos`, `/tasks`, `/history` and `/memory` work the same way
 ([the API](features.md#15-http-api)).

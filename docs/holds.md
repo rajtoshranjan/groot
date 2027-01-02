@@ -1,7 +1,7 @@
 # Calendar holds
 
 Groot can block time, but only on a calendar the assistant account owns
-and has shared with you, and only after you confirm each hold. Your real
+and has shared with you, and only when you ask for a hold or confirm it. Your real
 calendar stays shared read-only, so it can't be written to at all.
 
 ## Turn it on
@@ -15,7 +15,15 @@ calendar stays shared read-only, so it can't be written to at all.
 
 ```
 $ groot ask "block 10 to 11 tomorrow for the budget"
-I've proposed a hold for tomorrow 10:00–11:00. It runs once you confirm.
+Blocked: tomorrow 10:00 to 11:00, "Hold: Budget".
+```
+
+You asked for exactly that, so it is done ([when Groot asks](approvals.md)). What you didn't ask for, or not in
+so many words, is shown to you first:
+
+```
+$ groot ask "when could I work on the budget this week?"
+Tomorrow 10:00 to 11:00 is free. I've proposed a hold: it runs once you confirm.
 
 Proposed action 3f9a1c2e: rules__create_hold (reversible_write)
   end: 2026-12-10T11:00:00
@@ -33,7 +41,7 @@ executed: {"created": {...}}
 - What runs is exactly what you saw: the model isn't asked again.
 - Proposals expire after `GROOT_ACTION_TTL_MINUTES` (30).
 - Holds are titled `Hold: ...`, last at most 12 hours, can't start in the past, and carry a marker. `remove_hold` refuses any event without that marker, so it can only delete Groot's own holds, and its proposal shows the hold's title and start, which must still match when you confirm.
-- A run that read mail may still propose a hold (mail is often why you want one), but never runs it unconfirmed.
+- A run that read mail may still propose a hold (mail is often why you want one), but runs one without a card only if your own words ordered it.
 - `groot actions` lists everything pending; the helper's menu lists them, and choosing one shows it in full in the Groot panel, with Run and Reject.
 
 ## Memory
@@ -49,8 +57,8 @@ learning reads only your own words. Facts land under "Learned" in
 
 Drafts would need access to your real account, and Groot stays on the
 dedicated account. The assistant account's drafts would be useless to you, so
-no draft tool ships. Changing your real events and sending email go through the
-same confirmation: see [events and email](events-and-email.md).
+no draft tool ships. Changing your real events and sending email go the
+same way: see [events and email](events-and-email.md).
 
 Every proposal, confirmation and rejection is recorded in the `pending_actions`
 table, with no questions or answers.

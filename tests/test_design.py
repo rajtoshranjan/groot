@@ -9,6 +9,7 @@ from typing import get_args
 import pytest
 
 from groot.core.chat import _CONSEQUENCES
+from groot.domain.attachments import FILE_BYTES, MAX_FILES
 from groot.domain.board.blocks import Block
 from groot.domain.devices import CODE_PREFIX
 from groot.settings_catalog import Kind
@@ -172,6 +173,7 @@ def test_settings_have_the_same_pages_in_the_same_order() -> None:
     names = {
         name: re.findall(r'static let (?:title|page) = "([^"]+)"', source(MAC, file))[0]
         for name, file in {
+            "ApprovalsPane.title": "Approvals.swift",
             "ChatApp.page": "Settings.swift",
             "DevicesPane.title": "Devices.swift",
             "MCPPane.title": "MCPSettings.swift",
@@ -280,6 +282,16 @@ def test_what_a_yes_means_is_said_in_the_same_words(folder: Path, name: str) -> 
         "How it is now",
         "When Groot should use it",
         "Groot worked this out, maybe from what others wrote.",
+        "Always Allow…",
+        "Run and Always Allow",
+        "You can take it back in Settings → Approvals.",
+        "Nothing yet. Choose Always Allow… on something that waits for your yes, or add it here.",
+        "You asked for it",
+        "Always allowed",
+        "Add a file or picture",
+        "Do it now",
+        "Pause it",
+        "Resume it",
     ],
 )
 def test_the_same_things_are_called_the_same(words: str) -> None:
@@ -291,6 +303,16 @@ def test_the_same_things_are_called_the_same(words: str) -> None:
 
     # Assert
     assert places == {"mac": True, "phone": True}
+
+
+def test_as_many_files_go_with_a_question_as_the_service_takes() -> None:
+    # Act
+    mac = re.findall(r"static let (?:most|largest) = ([\d_]+)", source(MAC, "Attachments.swift"))
+    phone = re.findall(r"const val (?:MOST|LARGEST) = ([\d_]+)", source(PHONE, "Attachments.kt"))
+
+    # Assert
+    assert [int(number) for number in mac] == [MAX_FILES, FILE_BYTES]
+    assert [int(number) for number in phone] == [MAX_FILES, FILE_BYTES]
 
 
 def test_what_is_kept_leads_to_the_same_place() -> None:

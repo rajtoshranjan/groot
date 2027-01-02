@@ -1,7 +1,7 @@
 """Groot's connection to Discord, against a stand-in for Discord's servers."""
 
 import asyncio
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -11,6 +11,7 @@ from typing import Any
 import discord
 import pytest
 
+from groot.domain.attachments import FILE_BYTES, MAX_FILES, Attachment
 from groot.errors import ChatError
 from groot.integrations.discord.bot import DiscordBot
 from groot.integrations.discord.text import exactly, pieces, without_links
@@ -28,15 +29,22 @@ class Listening:
 
     bot: DiscordBot
     heard_: list[tuple[str, str | None, datetime | None]] = field(default_factory=list)
+    files: list[tuple[str, bytes]] = field(default_factory=list)
     decided: list[tuple[str, bool]] = field(default_factory=list)
     forgotten: int = 0
     # Waited for before a message is answered.
     first: Callable[[], Awaitable[None]] | None = None
 
     async def heard(
-        self, text: str, *, about: str | None = None, sent_at: datetime | None = None
+        self,
+        text: str,
+        *,
+        files: Sequence[Attachment] = (),
+        about: str | None = None,
+        sent_at: datetime | None = None,
     ) -> None:
         self.heard_.append((text, about, sent_at))
+        self.files += [(file.name, file.data) for file in files]
         if self.first is not None:
             await self.first()
         await self.bot.say(f"You said: {text}")
@@ -172,6 +180,92 @@ async def test_it_asks_discord_only_for_direct_messages(
     assert not fake.intents & MESSAGE_CONTENT
 
 
+async def test_files_are_passed_on_with_the_message(
+    fake: FakeDiscord, seen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    async with connected(fake, seen, monkeypatch) as listener:
+        # Act
+        await fake.hears(OWNER, "Sum these up", files={"a.txt": b"one", "b.png": b"two"})
+        await fake.until(lambda: len(fake.posts) == 1)
+
+    # Assert
+    assert [text for text, _, _ in listener.heard_] == ["Sum these up"]
+    assert listener.files == [("a.txt", b"one"), ("b.png", b"two")]
+
+
+async def test_a_file_needs_no_words(
+    fake: FakeDiscord, seen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    async with connected(fake, seen, monkeypatch) as listener:
+        # Act
+        await fake.hears(OWNER, "", files={"a.txt": b"one"})
+        await fake.until(lambda: len(fake.posts) == 1)
+
+    # Assert
+    assert [text for text, _, _ in listener.heard_] == [""]
+    assert listener.files == [("a.txt", b"one")]
+
+
+async def test_a_strangers_file_is_never_fetched(
+    fake: FakeDiscord, seen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    async with connected(fake, seen, monkeypatch) as listener:
+        # Act
+        await fake.hears(STRANGER, "Look", files={"a.txt": b"one"})
+        await fake.hears(OWNER, "It's me")
+        await fake.until(lambda: len(fake.posts) == 1)
+
+    # Assert
+    assert (listener.files, fake.fetched) == ([], 0)
+
+
+async def test_a_file_that_is_too_large_is_left_out_and_said(
+    fake: FakeDiscord, seen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    async with connected(fake, seen, monkeypatch) as listener:
+        # Act
+        await fake.hears(OWNER, "Look", files={"film.mov": b"x"}, size=FILE_BYTES + 1)
+        await fake.until(lambda: len(fake.posts) == 2)
+
+    # Assert
+    assert (listener.files, fake.fetched) == ([], 0)
+    assert fake.said == ["“film.mov” is too large for me: 20 MB at most.", "You said: Look"]
+
+
+async def test_only_so_many_files_go_with_one_message(
+    fake: FakeDiscord, seen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    files = {f"{n}.txt": b"x" for n in range(MAX_FILES + 1)}
+    async with connected(fake, seen, monkeypatch) as listener:
+        # Act
+        await fake.hears(OWNER, "Look", files=files)
+        await fake.until(lambda: len(fake.posts) == 2)
+
+    # Assert
+    assert len(listener.files) == MAX_FILES
+    assert fake.said[0] == f"I only looked at the first {MAX_FILES}."
+
+
+async def test_a_file_discord_no_longer_has_is_said(
+    fake: FakeDiscord, seen: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Arrange
+    fake.refuse["/uploads/0"] = 404
+    async with connected(fake, seen, monkeypatch) as listener:
+        # Act
+        await fake.hears(OWNER, "", files={"a.txt": b"one"})
+        await fake.until(lambda: len(fake.posts) == 1)
+
+    # Assert
+    assert listener.heard_ == []
+    assert fake.said == ["I couldn't get “a.txt” from Discord."]
+
+
 async def test_a_message_without_words_is_not_passed_on(
     fake: FakeDiscord, seen: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -183,7 +277,7 @@ async def test_a_message_without_words_is_not_passed_on(
 
     # Assert
     assert listener.heard_ == []
-    assert "only read text" in fake.said[0]
+    assert "text, files and pictures" in fake.said[0]
 
 
 async def test_a_message_right_after_a_notification_is_about_it(

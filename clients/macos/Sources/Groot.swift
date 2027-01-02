@@ -165,6 +165,8 @@ struct Proposal: Decodable {
     let arguments: [String: JSONValue]
     /// Proposed after reading other people's text, which may have asked for it.
     let tainted: Bool?
+    /// Whether the user may say yes to all like it, for good.
+    let always: Bool?
 
     /// Whether it saves a tool Groot wrote for itself, which has a card of its own.
     var isMadeTool: Bool { tool.hasPrefix("toolbox__save_tool") }
@@ -189,7 +191,11 @@ struct Proposal: Decodable {
         if tool == "workspace__cancel_run" {
             return "Stops the run. Any usage so far still counts."
         }
-        return switch permission {
+        return Self.meaning(of: permission)
+    }
+
+    static func meaning(of permission: String) -> String {
+        switch permission {
         case "private_write": "Changes only what Groot keeps for you. You can undo it."
         case "reversible_write": "Changes something outside Groot. You can undo it."
         case "irreversible_write": "Changes something outside Groot. It can't be undone."
@@ -264,7 +270,8 @@ struct Proposal: Decodable {
 
     private static func rank(_ key: String) -> Int { leading.firstIndex(of: key) ?? leading.count }
 
-    private static func words(_ name: String) -> String {
+    /// An argument's name: `start_date` is "Start date".
+    static func words(_ name: String) -> String {
         let spaced = name.replacingOccurrences(of: "_", with: " ")
         return spaced.prefix(1).uppercased() + spaced.dropFirst()
     }
@@ -278,8 +285,20 @@ struct HistoryEntry: Decodable {
     let confirmed: Bool
     /// Confirmed, but it did not work. Missing from a service that is not up to date.
     let failed: Bool?
+    /// Why it ran without a click: "asked" when the user's words ordered it, "rule" when they always allow it.
+    let allowed: String?
 
     var date: Date? { ISODate.parse(at) }
+
+    /// How it went, or whose yes it was.
+    var mark: String? {
+        if failed == true { return "Failed" }
+        return switch allowed {
+        case "asked": "You asked for it"
+        case "rule": "Always allowed"
+        default: confirmed ? "You confirmed" : nil
+        }
+    }
 
     /// "14:05": the day is the list's heading.
     var time: String {
@@ -297,7 +316,10 @@ enum ListedMoment {
         let reader = DateFormatter()
         reader.locale = Locale(identifier: "en_US_POSIX")
         reader.dateFormat = "EEE dd MMM yyyy HH:mm"
-        guard let date = reader.date(from: text) else { return text }
+        return reader.date(from: text).map(words) ?? text
+    }
+
+    static func words(_ date: Date) -> String {
         let calendar = Calendar.current
         let writer = DateFormatter()
         writer.dateFormat = "HH:mm"

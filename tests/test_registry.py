@@ -68,6 +68,7 @@ def test_shipped_registry_loads() -> None:
         "memory",
         "recall",
         "reminders",
+        "schedules",
         "todos",
         "tasks",
         "workspace",
@@ -116,7 +117,7 @@ def test_shipped_registry_loads() -> None:
     for name in ("find", "read", "runs"):
         assert workspace.permission_for(name) is PermissionLevel.READ
     for name in ("start_run", "cancel_run"):
-        assert workspace.permission_for(name) is PermissionLevel.IRREVERSIBLE_WRITE
+        assert workspace.permission_for(name) is PermissionLevel.REVERSIBLE_WRITE
     # Filling a field is done by the client and never submits.
     assert specs["desk"].permission is PermissionLevel.LOCAL_INPUT
     # Steps on the Mac run unasked, guarded by the helper, and taint the run.

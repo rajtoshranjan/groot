@@ -4,9 +4,10 @@ The `groot` client commands and the voice runtime (`groot voice`) both ask
 through here, so a question travels the same way whoever asks it.
 """
 
+import base64
 import json
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from pydantic import ValidationError
 
 from groot.api.auth import read_token
 from groot.config import Settings
+from groot.domain.attachments import FILE_BYTES, MAX_FILES
 from groot.domain.screen import ScreenCapture
 from groot.errors import GrootError
 from groot.storage.this_device import this_device
@@ -89,6 +91,25 @@ def take_screen(path: Path) -> dict[str, Any]:
         path.unlink(missing_ok=True)
 
 
+def read_files(paths: Sequence[Path]) -> list[dict[str, str]]:
+    """The files the user sends with a question, as the service takes them."""
+    if len(paths) > MAX_FILES:
+        raise GrootError(f"at most {MAX_FILES} files go with one question")
+    return [{"name": path.name, "data": _read_file(path)} for path in paths]
+
+
+def _read_file(path: Path) -> str:
+    try:
+        if path.stat().st_size > FILE_BYTES:
+            raise GrootError(f"{path.name} is too large: {FILE_BYTES // 1_000_000} MB at most")
+        data = path.read_bytes()
+    except OSError as exc:
+        raise GrootError(f"cannot read {path.name}: {exc.strerror}") from None
+    if not data:
+        raise GrootError(f"{path.name} is empty")
+    return base64.b64encode(data).decode("ascii")
+
+
 def ask(settings: Settings, event: dict[str, object]) -> dict[str, Any]:
     """Posts one question event and returns the service's whole result."""
     timeout = CONTROL_TIMEOUT if event.get("can_control") else ASK_TIMEOUT
@@ -98,11 +119,18 @@ def ask(settings: Settings, event: dict[str, object]) -> dict[str, Any]:
     return body
 
 
-def confirm(settings: Settings, action_id: str) -> dict[str, Any]:
+def confirm(
+    settings: Settings, action_id: str, *, always: bool = False, same: list[str] | None = None
+) -> dict[str, Any]:
     """The user's yes to what was shown. What follows from it, such as a new tool's first
-    run or the answer a web page was for, may take as long as a question."""
+    run or the answer a web page was for, may take as long as a question. `always`: a yes to
+    all like it from now on, where what `same` names is as it is in this one."""
     outcome: dict[str, Any] = request(
-        settings, "POST", f"/actions/{action_id}/confirm", timeout=ASK_TIMEOUT
+        settings,
+        "POST",
+        f"/actions/{action_id}/confirm",
+        {"always": {"same": same}} if always else None,
+        timeout=ASK_TIMEOUT,
     )
     return outcome
 

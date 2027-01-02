@@ -215,8 +215,14 @@ class HistoryEntry(sent: JSONObject) {
     val detail = sent.text("detail")
     val at = Moments.parse(sent.text("at"))
     val time = at?.let(Moments::time) ?: sent.text("at")
-    /** Failed: confirmed, but it did not work. */
-    val tag = if (sent.optBoolean("failed")) "Failed" else if (sent.optBoolean("confirmed")) "You confirmed" else ""
+    /** How it went, or whose yes it was: one that ran without a click says why. */
+    val tag = when {
+        sent.optBoolean("failed") -> "Failed"
+        sent.text("allowed") == "asked" -> "You asked for it"
+        sent.text("allowed") == "rule" -> "Always allowed"
+        sent.optBoolean("confirmed") -> "You confirmed"
+        else -> ""
+    }
 }
 
 @Composable

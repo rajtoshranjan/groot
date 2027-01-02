@@ -15,7 +15,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from groot.domain.text import strip_links, truncate
 from groot.domain.workspace import WorkspaceRef
 from groot.servers.local import LocalServer
-from groot.servers.reminders.recurrence import describe_repeat, next_occurrence, parse_repeat
+from groot.servers.reminders.recurrence import describe_repeat, next_in_series, parse_repeat
 from groot.servers.reminders.store import Reminder, ReminderStore
 from groot.servers.timeutil import parse_local
 
@@ -45,13 +45,9 @@ def build_server(store: ReminderStore, *, tz: ZoneInfo, retention: timedelta) ->
 
     def following(reminder: Reminder, now: datetime) -> datetime | None:
         """When a repeating reminder is next due, or None once its series is over."""
-        if not reminder.repeat:
-            return None
-        rule = parse_repeat(reminder.repeat, reminder.between)
-        moment = next_occurrence(rule, reminder.first_at, now, tz)
-        if reminder.until and moment.astimezone(tz).date() > reminder.until:
-            return None
-        return moment
+        return next_in_series(
+            reminder.repeat, reminder.between, reminder.first_at, reminder.until, now, tz
+        )
 
     @server.tool()
     def create_reminder(

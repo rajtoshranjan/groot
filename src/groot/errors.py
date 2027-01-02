@@ -40,6 +40,15 @@ class SignInElsewhere(AuthError):
     """Another of the user's devices renews this sign-in, and can't for now."""
 
 
+class TaskError(GrootError):
+    """Something the user had scheduled couldn't be done. `again`: nothing of it was, so it
+    can be tried once more."""
+
+    def __init__(self, message: str, *, again: bool) -> None:
+        super().__init__(message)
+        self.again = again
+
+
 class NotifyError(GrootError):
     """A notification could not be delivered."""
 

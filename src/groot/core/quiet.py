@@ -65,6 +65,8 @@ def preview(settings: Settings) -> Preview:
             if made
             else Notice("Tools set for a time", "off", made_off),
             Notice("Reminders", "arrives", due),
+            Notice("Scheduled tasks", "arrives", "Done at the time you set."),
+            Notice("Tasks that repeat within the day", "held", waits),
             Notice("To-do nudges", "arrives", due),
             Notice("Background run results", "arrives", "Arrive when a run ends."),
             Notice(

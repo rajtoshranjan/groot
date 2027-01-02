@@ -23,6 +23,7 @@ from groot.core.actions import ActionError, ActionExecutor
 from groot.core.events import EventResult, Proposal, UserMessage
 from groot.core.finished import Finished
 from groot.core.handler import EventHandler
+from groot.domain.attachments import WITHOUT_WORDS, Attachment
 from groot.domain.board.data import told
 from groot.domain.intent import Intent, classify
 from groot.domain.permissions import PermissionLevel
@@ -82,12 +83,19 @@ class Chat:
     _turn: _Turn | None = None
 
     async def heard(
-        self, text: str, *, about: str | None = None, sent_at: datetime | None = None
+        self,
+        text: str,
+        *,
+        files: Sequence[Attachment] = (),
+        about: str | None = None,
+        sent_at: datetime | None = None,
     ) -> None:
-        """Answers a message. `about` is the one of Groot's that it answers; `sent_at` is
-        when it was written, if Groot was away then."""
+        """Answers a message, with the `files` that came with it, perhaps without a word.
+        `about` is the one of Groot's that it answers; `sent_at` is when it was written, if
+        Groot was away then."""
+        text = text or WITHOUT_WORDS
         if (before := self._turn) is not None:
-            if classify(text) in (Intent.STOP, Intent.END):
+            if classify(text) in (Intent.STOP, Intent.END) and not files:
                 await self._stop(before, text)
                 return
             await self._steer(before, "stop", make_way=True)
@@ -95,6 +103,7 @@ class Chat:
         message = UserMessage(
             text=text,
             client=self.client,
+            attachments=list(files),
             away=True,
             about=about,
             sent_at=sent_at.astimezone(self.tz) if sent_at else None,

@@ -22,12 +22,13 @@ import sqlite3
 import time
 import uuid
 from collections.abc import Coroutine, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, TypeVar
 
 from groot.agent import instant
 from groot.agent.background import Front, Work
+from groot.agent.files import sent_with
 from groot.agent.loop import SCREENSHOT, AgentLoop, AgentRun, Conversation, Outcome
 from groot.agent.made import SAVE_TOOL, SAVE_TOOL_WITH_ACCESS
 from groot.agent.routing import Scope, covers, scope_for
@@ -36,6 +37,7 @@ from groot.agent.speech import Say
 from groot.agent.steering import Steering
 from groot.config import Effort, Settings
 from groot.core.actions import ActionResult, waiting_line
+from groot.core.attachments import opened
 from groot.core.context import relevant_profile
 from groot.core.conversations import Carried, Conversations, fresh_start
 from groot.core.events import (
@@ -44,6 +46,7 @@ from groot.core.events import (
     EventResult,
     JobName,
     Proposal,
+    ScheduledTask,
     TimerEvent,
     UserMessage,
 )
@@ -64,12 +67,13 @@ from groot.domain.intent import (
 )
 from groot.domain.permissions import PermissionLevel
 from groot.domain.redact import redact_text
+from groot.domain.schedules import NOTHING_TO_TELL, Alone
 from groot.domain.text import truncate
 from groot.domain.timing import MODEL, VOICE, Timings
-from groot.errors import ConfigError, GrootError, LLMError
+from groot.errors import ConfigError, GrootError, LLMError, TaskError
 from groot.llm.base import BaseLLMProvider, StandIn, StopReason, StructuredModel, Usage
 from groot.memory.profile import load_profile
-from groot.storage.actions import ActionStatus
+from groot.storage.actions import BY_ITSELF, ActionStatus
 from groot.storage.journal import Journal
 from groot.storage.request_log import (
     INSTANT_PROVIDER,
@@ -128,6 +132,8 @@ class _Queued:
 
     request: str
     opening: asyncio.Task[str | None]
+    # Whether what it orders needs no other yes (`UserMessage.asks_only`).
+    sure: bool
 
     async def task_id(self) -> str | None:
         """Its task, once the board has it: closed without waiting, it would
@@ -196,7 +202,7 @@ class EventHandler:
         self._finished = finished
         self._skills = skills
         self._background = agent.background
-        self._going: set[asyncio.Task[None]] = set()
+        self._going: set[asyncio.Task[Any]] = set()
         self._settings = settings
         self._journal = journal
         self._board = board
@@ -249,6 +255,12 @@ class EventHandler:
                 return await self._traced(event, say)
             case TimerEvent():
                 return await self._on_timer(event)
+            case ScheduledTask():
+                # On its own, so that it ends with Groot and not with who fired it.
+                work = asyncio.create_task(self._on_schedule(event))
+                self._going.add(work)
+                work.add_done_callback(self._going.discard)
+                return await work
 
     async def _traced(self, event: UserMessage, say: Say | None) -> EventResult:
         """A user message on the trace: what was said, everything done for it
@@ -267,6 +279,7 @@ class EventHandler:
             defer_words=event.overhearing,
             details={
                 "screen": event.screen is not None,
+                "files": len(event.attachments),
                 "can_fill": event.can_fill,
                 "can_control": event.can_control,
                 "in_session": event.in_session,
@@ -399,7 +412,9 @@ class EventHandler:
 
     def _over_budget(self, conversation: Conversation) -> bool:
         budget = self._settings.context_token_budget
-        return budget > 0 and conversation.tokens >= budget
+        # What the user sent goes along into a new transcript: that one is no shorter for it.
+        files = sum(file.tokens for file in conversation.files)
+        return budget > 0 and conversation.tokens - files >= budget
 
     def _start(self, *, in_session: bool, scope: Scope = Scope.ALL) -> Conversation:
         """A new conversation: the one got ready for this, if there is one and it
@@ -456,7 +471,8 @@ class EventHandler:
         trace.fresh = fresh
         if not question.strip():
             return EventResult(request_id=trace.id, answer="Okay, new question.", outcome="ok")
-        direct = not event.overhearing and event.screen is None
+        bare = event.screen is None and not event.attachments
+        direct = not event.overhearing and bare
         work = self._background.only
         if direct and intent is Intent.STOP and not self._active and work is not None:
             # Nothing else goes on that this could be about.
@@ -470,7 +486,8 @@ class EventHandler:
             self._last_instant = None
             timings = self._record(trace, AgentRun(answer=answer), "ok", provider=INSTANT_PROVIDER)
             return EventResult(request_id=trace.id, answer=answer, outcome="ok", timings=timings)
-        if event.can_control and self._settings.instant_commands and not self._lane.locked():
+        instantly = self._settings.instant_commands and not event.attachments
+        if event.can_control and instantly and not self._lane.locked():
             done = await self._instant(trace, question, session=event.in_session, direct=direct)
             if isinstance(done, EventResult):
                 return done
@@ -721,13 +738,13 @@ class EventHandler:
                 answer = f"Next: {truncate(request, TITLE_LIMIT)}"
                 # Queued now, so a run finishing meanwhile still sees it.
                 opening = self._aside(self._open_task(request, queued=True))
-                active.queued.append(_Queued(request, opening))
+                active.queued.append(_Queued(request, opening, sure=not event.asks_only))
                 steering.followed = True
                 return EventResult(
                     request_id=trace.id, answer=answer, outcome="queued", speak=False
                 )
             case _:
-                steering.correct(said, overheard=overheard)
+                steering.correct(said, overheard=overheard, sure=not event.asks_only)
                 if active.task_id is not None and self._board is not None:
                     self._aside(self._board.correct(active.task_id, said))
         return EventResult(
@@ -752,7 +769,7 @@ class EventHandler:
                 can_control=event.can_control,
                 previous=conversation.scope if conversation else None,
             )
-            if self._settings.smart_context and not event.screen
+            if self._settings.smart_context and not event.screen and not event.attachments
             else Scope.ALL
         )
         if conversation is None:
@@ -778,8 +795,10 @@ class EventHandler:
         total = AgentRun()
         asked = question
         try:
-            run = await self._ask(trace, event, question, conversation, active, say=say)
-            self._keep_exchange(trace, question, run, tainted=conversation.state.read_untrusted)
+            sure = not event.asks_only
+            run = await self._ask(trace, event, question, conversation, active, sure=sure, say=say)
+            remembered = sent_with(question, [file.name for file in event.attachments])
+            self._keep_exchange(trace, remembered, run, tainted=conversation.state.read_untrusted)
             self._show_to_learn(question, run, conversation)
             total = _combined(total, run)
             while run.outcome is Outcome.OK and active.queued and not active.steering.stopped:
@@ -795,7 +814,9 @@ class EventHandler:
                 # after speech began, send only the new answer over that stream.
                 if conversation.scope != Scope.ALL or self._over_budget(conversation):
                     conversation = self._compact(conversation, event, Scope.ALL)
-                run = await self._ask(trace, event, asked, conversation, active, previous=total)
+                run = await self._ask(
+                    trace, event, asked, conversation, active, sure=entry.sure, previous=total
+                )
                 if total.streamed and say is not None:
                     if run.speak and run.answer:
                         say(run.answer)
@@ -865,6 +886,8 @@ class EventHandler:
         state = conversation.state
         state.read_untrusted, state.now_from = carried.read_untrusted, carried.now_from
         state.said, state.addresses = list(carried.said), carried.addresses
+        unsure = range(len(carried.said)) if carried.unsure is None else carried.unsure
+        state.unsure, state.done = set(unsure), set(carried.done)
         conversation.notes, conversation.past = list(carried.notes), list(carried.past)
         if carried.transcript is not None and carried.model == self._transcripts:
             try:
@@ -883,10 +906,11 @@ class EventHandler:
         """At a question boundary only. Retain the permission state even without a journal.
         `previous` can go on by itself: the two share nothing."""
         current = self._start(in_session=event.in_session, scope=scope)
-        current.state = replace(previous.state, said=list(previous.state.said))
+        current.state = previous.state.copy()
         current.notes = list(previous.notes)
         current.past = list(previous.past)
         current.recap = current.history()
+        current.goes_on_from(previous)
         return current
 
     async def _ask(
@@ -897,6 +921,7 @@ class EventHandler:
         conversation: Conversation,
         active: _Active,
         *,
+        sure: bool,
         previous: AgentRun | None = None,
         say: Say | None = None,
     ) -> AgentRun:
@@ -905,6 +930,8 @@ class EventHandler:
         run = AgentRun()
         queued = previous is not None
         can_control = event.can_control and not active.front.left
+        files = [] if queued else await opened(event.attachments)
+        held = list(conversation.files)
 
         async def ask() -> AgentRun:
             return await self._agent.run(
@@ -913,6 +940,7 @@ class EventHandler:
                 now=trace.now,
                 request_id=trace.id,
                 screen=None if queued else event.screen,
+                files=files,
                 can_fill=event.can_fill and not queued,
                 can_control=can_control,
                 steering=active.steering,
@@ -923,13 +951,14 @@ class EventHandler:
                 and (not event.overhearing or addressed(question)),
                 say=say,
                 overhearing=event.overhearing and not queued,
+                sure=sure,
                 progress=run,
                 front=active.front,
                 away=event.away,
             )
 
         brought, self._brought = self._brought is conversation, None
-        notes, said = list(conversation.notes), list(conversation.state.said)
+        notes, before = list(conversation.notes), conversation.state.copy()
         try:
             try:
                 run = await ask()
@@ -940,7 +969,9 @@ class EventHandler:
                 fresh = self._start_with(conversation.scope, conversation.effort)
                 conversation.session, conversation.questions = fresh.session, 0
                 conversation.given = fresh.given
-                conversation.notes, conversation.state.said = notes, said
+                conversation.files, conversation.missing = held, held
+                conversation.notes, conversation.state.said = notes, before.said
+                conversation.state.unsure = before.unsure
                 conversation.recap = conversation.history()
                 run = AgentRun()
                 run = await ask()
@@ -952,7 +983,8 @@ class EventHandler:
         if run.outcome is Outcome.OVERHEARD:
             await self._drop_overheard_task(active.task_id)
         else:
-            self.conversations.add(conversation, question, run.answer, trace.now)
+            remembered = sent_with(question, [file.name for file in files])
+            self.conversations.add(conversation, remembered, run.answer, trace.now)
             opening = (a.id for a in run.proposals if a.permission is PermissionLevel.READ)
             self._opens_for(question, opening)
             await self._set_task(active.task_id, _task_status(run))
@@ -984,8 +1016,11 @@ class EventHandler:
             detail={"asked": recap.asked, "answered": recap.answered},
         )
 
-    def _keep_exchange(self, trace: _Trace, question: str, run: AgentRun, *, tainted: bool) -> None:
-        """Puts a finished exchange in the journal, once its answer is on its way."""
+    def _keep_exchange(
+        self, trace: _Trace, question: str, run: AgentRun, *, tainted: bool, teaches: bool = True
+    ) -> None:
+        """Puts a finished exchange in the journal, once its answer is on its way. `teaches`:
+        whether they are words the user has just said."""
         journal = self._journal
         unfinished = run.outcome is Outcome.STOPPED and not run.tools_called
         if journal is None or unfinished or run.outcome is Outcome.OVERHEARD:
@@ -993,7 +1028,14 @@ class EventHandler:
 
         def write() -> None:
             try:
-                journal.add(trace.now, question, run.answer, tainted=tainted, remember=run.to_learn)
+                journal.add(
+                    trace.now,
+                    question,
+                    run.answer,
+                    tainted=tainted,
+                    remember=run.to_learn,
+                    teaches=teaches,
+                )
             except sqlite3.Error as exc:
                 log.warning("the journal could not be written (%s)", type(exc).__name__)
                 return
@@ -1091,6 +1133,83 @@ class EventHandler:
             speak=run.speak,
             timings=timings,
         )
+
+    async def _on_schedule(self, event: ScheduledTask) -> EventResult:
+        """What the user asked for earlier, done in a conversation of its own. It is in the
+        background from its start: the same checks, and no Mac. Its answer is empty when they
+        want to hear nothing of it. Raises TaskError when it couldn't be done."""
+        now = datetime.now(self._settings.tz)
+        trace = _Trace(TIMER_CLIENT, event.type, now, id=f"{BY_ITSELF}{uuid.uuid4().hex}")
+        front = Front(lambda: True)
+        front.leave()
+        active = _Active(
+            id="",
+            title="",
+            since=now,
+            steering=Steering(),
+            front=front,
+            task_id=None,
+            can_control=False,
+            request_id=trace.id,
+            voice_turn=None,
+            alone=True,
+        )
+        active.take_up(event.title, await self._open_task(event.title, queued=False))
+        said = f"{event.title}: {event.task}"
+        self._trace.begin(trace.id, client=TIMER_CLIENT, kind="scheduled", text=said)
+        token = CURRENT.set(trace.id)
+        self._background.add(active)
+        run, why = AgentRun(), "cancelled"
+        try:
+            await self._set_task(active.task_id, BACKGROUND)
+            conversation = self._start_with(Scope.ALL, None)
+            run = await self._agent.run(
+                event.task,
+                conversation,
+                now=now,
+                request_id=trace.id,
+                steering=active.steering,
+                task_id=active.task_id,
+                progress=run,
+                front=front,
+                alone=Alone(event.id, event.title, event.last, event.late),
+            )
+            why = ""
+        except Exception as exc:
+            why = str(exc) if isinstance(exc, GrootError) else "something went wrong in Groot."
+            if not isinstance(exc, GrootError):
+                log.exception("a scheduled task failed")
+            await self._set_task(active.task_id, "failed")
+            self._record(trace, run, "error")
+            raise TaskError(why, again=not run.changed) from exc
+        finally:
+            CURRENT.reset(token)
+            self._background.remove(active)
+            if why:
+                failed = EventResult(request_id=trace.id, answer="", outcome="error")
+                self._trace_result(trace, failed, error=why)
+        if NOTHING_TO_TELL in run.answer.lower():
+            run.answer = ""
+        tainted = conversation.state.read_untrusted
+        if run.answer and run.outcome is not Outcome.STOPPED:
+            self._keep_exchange(trace, f"Scheduled: {said}", run, tainted=tainted, teaches=False)
+            self.conversations.note(
+                f"You did “{html.escape(event.title)}” by yourself, as the user had scheduled "
+                f"it, and told them: “{html.escape(redact_text(run.answer, NOTE_CHARS))}”",
+                now,
+                tainted=tainted,
+            )
+        await self._set_task(active.task_id, _task_status(run))
+        result = EventResult(
+            request_id=trace.id,
+            answer=run.answer,
+            outcome=run.outcome,
+            proposals=[Proposal.of(action) for action in run.proposals],
+            timings=self._record(trace, run, run.outcome),
+            note=self._note_backup(run.backup),
+        )
+        self._trace_result(trace, result)
+        return result
 
     async def _on_timer(self, event: TimerEvent) -> EventResult:
         job = self._jobs.get(event.job)

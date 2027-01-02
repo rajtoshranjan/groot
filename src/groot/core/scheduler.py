@@ -26,6 +26,7 @@ PURGE_AFTER_START = timedelta(minutes=2)
 REMINDER_CHECK = timedelta(minutes=1)
 HEADS_UP_CHECK = timedelta(minutes=15)
 MADE_TOOLS_CHECK = timedelta(minutes=1)
+SCHEDULED_CHECK = timedelta(minutes=1)
 # How often to look for something to learn: most looks find nothing and cost nothing.
 LEARN_CHECK = timedelta(minutes=5)
 SKILLS_CHECK = timedelta(minutes=1)
@@ -37,7 +38,7 @@ ON_EVERY_DEVICE = frozenset({"purge", "skills"})
 OWED_FOR = timedelta(minutes=30)
 OWED_CHECK = timedelta(seconds=20)
 # What there is no use in looking for while nothing can show it.
-SHOWN = frozenset({"reminders", "heads_up", "made_tools"})
+SHOWN = frozenset({"reminders", "heads_up", "made_tools", "scheduled_tasks"})
 # What waits for the rest of the day until one of the user's devices can show it.
 WAITS_TO_BE_SHOWN = frozenset({"morning_briefing"})
 
@@ -78,6 +79,7 @@ def schedules_from(settings: Settings) -> list[Schedule]:
             Schedule("mail_alerts", every=timedelta(minutes=settings.alert_interval_minutes))
         )
     schedules.append(Schedule("reminders", every=REMINDER_CHECK))
+    schedules.append(Schedule("scheduled_tasks", every=SCHEDULED_CHECK))
     if settings.heads_ups_per_day > 0:
         schedules.append(Schedule("heads_up", every=HEADS_UP_CHECK))
     if settings.make_tools:

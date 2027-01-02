@@ -165,6 +165,30 @@ TABLES: dict[str, tuple[Table, ...]] = {
             keep=("text",),
         ),
     ),
+    "schedules": (
+        Table(
+            "tasks",
+            ("id",),
+            (
+                "id",
+                "title",
+                "task",
+                "due_at",
+                "first_at",
+                "repeat",
+                "between_hours",
+                "until",
+                "created_at",
+                "last_at",
+                "last",
+                "tries",
+                "failures",
+                "paused",
+            ),
+            cells=True,
+            keep=("task",),
+        ),
+    ),
     "tasks": (
         Table(
             "tasks",
@@ -314,6 +338,10 @@ TABLES: dict[str, tuple[Table, ...]] = {
             another=_another_skill,
         ),
     ),
+    "approvals": (
+        Table("rules", ("id",), ("id", "created_at", "tool", "permission", "same")),
+        Table("ran", ("action",), ("action", "at", "why")),
+    ),
     "groot": (
         Table(
             "request_log",
@@ -432,11 +460,13 @@ def synced_databases(settings: Settings) -> list[SyncedDatabase]:
     paths = {
         "todos": settings.todos_path,
         "reminders": settings.reminders_path,
+        "schedules": settings.schedules_path,
         "tasks": settings.tasks_path,
         "notebook": settings.workspace_path,
         "board": settings.board_path,
         "toolbox": settings.toolbox_path,
         "skills": settings.skills_path,
+        "approvals": settings.approvals_path,
         "groot": settings.db_path,
         "journal": settings.journal_path,
         "trace": settings.trace_db_path,

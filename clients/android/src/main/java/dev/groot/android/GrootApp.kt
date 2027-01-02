@@ -12,6 +12,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.launch
 
@@ -47,6 +48,7 @@ class GrootApp : Application() {
         registerActivityLifecycleCallbacks(Visibility())
         scope.launch { board.follow() }
         scope.launch { panel.followFinished() }
+        scope.launch(Dispatchers.IO) { AttachmentFiles.sweep(AttachmentFiles.folder(this@GrootApp)) }
     }
 
     private var waking = false

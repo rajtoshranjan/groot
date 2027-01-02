@@ -68,9 +68,11 @@ TRIES, TRY_AGAIN_AFTER = 5, 2.0
 OF_THE_USER = {
     "todos": "todos",
     "reminders": "reminders",
+    "schedules": "tasks",
     NOTEBOOK: "entries",
     "toolbox": "tools",
     "skills": "skills",
+    "approvals": "rules",
     JOURNAL: "entries",
 }
 # What there is in each database, for the user.
@@ -78,11 +80,13 @@ IN_WORDS = {
     STORE: "memory, settings and sign-ins",
     "todos": "to-dos",
     "reminders": "reminders",
+    "schedules": "scheduled tasks",
     "tasks": "tasks",
     NOTEBOOK: "the notebook",
     "board": "the whiteboard",
     "toolbox": "made tools",
     "skills": "skills",
+    "approvals": "what you always allow",
     "groot": "activity",
     JOURNAL: "past conversations",
     TRACE: "the timeline",

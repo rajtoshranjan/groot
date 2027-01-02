@@ -5,7 +5,7 @@ never by the server itself, so a new tool cannot quietly gain power.
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 
 from groot.domain.addresses import Addresses
@@ -38,6 +38,8 @@ class Decision(StrEnum):
     CONFIRM = "confirm"
     # Allowed if the user asked for it in their own words, else confirmed.
     IF_ASKED = "if_asked"
+    # Allowed if the user's own words already ordered exactly this, else confirmed.
+    IF_ORDERED = "if_ordered"
 
 
 _NO_CONFIRMATION = frozenset(
@@ -50,6 +52,10 @@ _NO_CONFIRMATION = frozenset(
 )
 
 
+# What the user may approve once and for all. Never a physical action.
+MAY_BE_APPROVED = frozenset({PermissionLevel.REVERSIBLE_WRITE, PermissionLevel.IRREVERSIBLE_WRITE})
+
+
 @dataclass
 class RunState:
     """What the current run has been exposed to."""
@@ -59,10 +65,42 @@ class RunState:
     said: list[str] = field(default_factory=list)
     # Where in `said` the request being answered starts.
     now_from: int = 0
+    # Which of `said` never stand for a yes: an open microphone heard them, with Voice ID on.
+    unsure: set[int] = field(default_factory=set)
     # What was known about the user when the conversation opened (profile.md).
     profile: str = ""
     # The web addresses others than the model have named in it.
     addresses: Addresses = field(default_factory=Addresses)
+    # What ran in it without a click, each as one text: the same again needs one.
+    done: set[str] = field(default_factory=set)
+
+    def asks(self, text: str, *, sure: bool = True) -> None:
+        """A new request. `sure`: it may stand for a yes to what it orders."""
+        self.now_from = len(self.said)
+        self.adds(text, sure=sure)
+
+    def adds(self, text: str, *, sure: bool = True) -> None:
+        """More about the request being answered."""
+        if not sure:
+            self.unsure.add(len(self.said))
+        self.said.append(text)
+
+    def takes_back(self) -> None:
+        """The request wasn't one: nothing of it counts as the user's words."""
+        del self.said[self.now_from :]
+        self.unsure = {place for place in self.unsure if place < self.now_from}
+
+    def orders(self) -> tuple[list[str], list[str]]:
+        """The words that can stand for a yes: what was said before, and now."""
+        sure = [(n, text) for n, text in enumerate(self.said) if n not in self.unsure]
+        return (
+            [text for n, text in sure if n < self.now_from],
+            [text for n, text in sure if n >= self.now_from],
+        )
+
+    def copy(self) -> "RunState":
+        """The same, for another conversation to go on from."""
+        return replace(self, said=list(self.said), unsure=set(self.unsure), done=set(self.done))
 
 
 def decide(
@@ -72,6 +110,8 @@ def decide(
     asked_only: bool = False,
     confirm_after_untrusted: bool = False,
     opens: Sequence[str] = (),
+    approved: bool = False,
+    words_count: bool = False,
 ) -> Decision:
     """Decide whether a tool call may run now.
 
@@ -84,17 +124,30 @@ def decide(
     from the user's words, such as a script Groot wrote: after other people's
     text, only a yes to the exact change will do.
 
-    `opens` are the web addresses the call would open. After other people's text, one
-    that nobody named could carry out what was read, so it needs a yes to exactly that.
+    `opens` are the web addresses the call would open, now or later. After other people's
+    text, one that nobody named could carry out what was read, so it needs a yes to exactly
+    that.
+
+    `approved` says that a rule the user made covers this call (docs/approvals.md). After
+    other people's text the rule isn't enough by itself: the user must want it now.
+
+    `words_count` says that an order in the user's own words is as good as a click. Only so
+    for what can be undone; the rest needs a rule or a click.
     """
     if level not in _NO_CONFIRMATION:
         # Writes others can see, and every physical action.
+        if approved and level in MAY_BE_APPROVED:
+            return Decision.IF_ORDERED if run.read_untrusted else Decision.ALLOW
+        if words_count and level is PermissionLevel.REVERSIBLE_WRITE:
+            return Decision.IF_ORDERED
         return Decision.CONFIRM
-    if run.read_untrusted and level is not PermissionLevel.READ:
+    if not run.read_untrusted:
+        return Decision.ALLOW
+    if not all(run.addresses.knows(a, run.said) for a in opens):
+        return Decision.CONFIRM
+    if level is not PermissionLevel.READ:
         if confirm_after_untrusted:
             return Decision.CONFIRM
         if asked_only:
             return Decision.IF_ASKED
-    if run.read_untrusted and not all(run.addresses.knows(a, run.said) for a in opens):
-        return Decision.CONFIRM
     return Decision.ALLOW
